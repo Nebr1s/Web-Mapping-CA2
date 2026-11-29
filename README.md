@@ -1,6 +1,16 @@
-# Dublin Spots – Location-Based Services App
+# Dublin Spots – Location-Based Services PWA (CA2)
 
-A small LBS web app for exploring places around Dublin. Places (points), walking/cycling routes (lines) and neighbourhoods (polygons) are stored in PostGIS, served by a Django REST API and shown on a Leaflet map.
+A location-based services app for exploring places around Dublin. Places (points), walking/cycling routes (lines) and neighbourhoods (polygons) are stored in PostGIS, served by a Django REST API and shown on a Leaflet map.
+
+CA2 builds on the CA1 app and turns it into an installable Progressive Web App deployed to the cloud.
+
+## CA2 plan
+
+- [ ] PWA: web app manifest, service worker, offline app shell and cached API data
+- [ ] "Near me": use the device's GPS position for the nearest-places query
+- [ ] External data: OpenStreetMap Overpass API points of interest
+- [ ] Cloud deployment of the Docker stack
+- [ ] Optional: Cordova Android build (APK)
 
 ## Features
 
