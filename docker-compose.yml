@@ -1,4 +1,7 @@
+# The whole stack: `docker compose up -d --build`. ${VARS} are read from .env in this folder.
+# Services reach each other by service name (db, web) on the private "lbs" network.
 services:
+  # PostgreSQL + PostGIS. Data lives in the db_data volume, so it survives `down` (but not `down -v`).
   db:
     image: postgis/postgis:16-3.4
     environment:
@@ -7,6 +10,7 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
     volumes:
       - db_data:/var/lib/postgresql/data
+    # other services wait for this (depends_on: service_healthy) so Django doesn't start before Postgres is ready
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
       interval: 5s
@@ -15,6 +19,7 @@ services:
     networks: [lbs]
     # no ports: the database is only reachable inside the Docker network
 
+  # DB admin GUI at http://localhost:5051 (connect to host "db", port 5432)
   pgadmin:
     image: dpage/pgadmin4:9
     environment:
@@ -29,12 +34,14 @@ services:
         condition: service_healthy
     networks: [lbs]
 
+  # Django app, built from the Dockerfile. Start-up sequence on every start:
+  #   migrate -> collectstatic (into the shared volume for Nginx)
+  #   -> create the superuser from .env (|| true: ignore "already exists") -> Gunicorn on port 8000 (internal only)
   web:
     build: .
     command: >
       sh -c "python manage.py migrate --noinput &&
              python manage.py collectstatic --noinput &&
-             python manage.py seed &&
              (python manage.py createsuperuser --noinput || true) &&
              gunicorn config.wsgi -b 0.0.0.0:8000 --workers 3"
     environment:
@@ -56,6 +63,7 @@ services:
         condition: service_healthy
     networks: [lbs]
 
+  # Public entry point (http://localhost:8080): serves /static/ itself, forwards everything else to web:8000
   nginx:
     image: nginx:1.27-alpine
     ports:
@@ -66,11 +74,12 @@ services:
     depends_on: [web]
     networks: [lbs]
 
+# Fixed subnet; CA1 uses 172.30.10.0/24, so this one must differ or `up` fails with "Pool overlaps"
 networks:
   lbs:
     ipam:
       config:
-        - subnet: 172.30.10.0/24
+        - subnet: 172.30.20.0/24
 
 volumes:
   db_data:
