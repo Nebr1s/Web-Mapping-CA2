@@ -1,7 +1,7 @@
 {% load static %}// Dublin Spots service worker. Served from /sw.js (not /static/) so its scope covers the whole site.
 
 // shortcut: bump this when the app shell changes, or users keep the old cached files until then
-const VERSION = 'v2';
+const VERSION = 'v8';
 const SHELL = `shell-${VERSION}`;
 const DATA = `data-${VERSION}`;
 const TILES = 'tiles';
@@ -19,7 +19,9 @@ const SHELL_FILES = [
 ];
 
 self.addEventListener('install', event => {
-    event.waitUntil(caches.open(SHELL).then(cache => cache.addAll(SHELL_FILES)).then(() => self.skipWaiting()));
+    // cache: 'reload' skips the browser's HTTP cache, otherwise a new version can be filled with stale files
+    const fresh = SHELL_FILES.map(url => new Request(url, {cache: 'reload'}));
+    event.waitUntil(caches.open(SHELL).then(cache => cache.addAll(fresh)).then(() => self.skipWaiting()));
 });
 
 // Delete caches left over from older versions

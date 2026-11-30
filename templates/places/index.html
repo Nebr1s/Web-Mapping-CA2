@@ -15,6 +15,8 @@
     <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
     <style>
         #map { height: calc(100vh - 56px); } /* 56px = navbar height, map fills the rest of the screen */
+        /* "Near me" results float over the bottom-left of the map (z-index above Leaflet's panes/controls) */
+        #nearPanel { position: absolute; left: 10px; bottom: 30px; z-index: 1000; width: min(320px, calc(100% - 20px)); }
     </style>
 </head>
 <body>
@@ -23,6 +25,7 @@
     <a class="navbar-brand" href="/">Dublin Spots</a>
     <div class="d-flex align-items-center gap-2">
         <span id="offlineBadge" class="badge text-bg-warning d-none" role="status">Offline – showing saved data</span>
+        <button id="nearBtn" class="btn btn-sm btn-primary">Near me</button>
         <button id="installBtn" class="btn btn-sm btn-warning d-none">Install app</button>
         {% if user.is_authenticated %}
             <span class="text-light small d-none d-sm-inline">Hi, {{ user.username }}</span>
@@ -38,6 +41,19 @@
 </nav>
 
 <main id="map" role="application" aria-label="Map of Dublin"></main>
+
+<!-- Nearest places, filled by app.js. aria-live so screen readers announce new results. -->
+<section id="nearPanel" class="card shadow d-none" aria-live="polite">
+    <div class="card-header d-flex justify-content-between align-items-center py-1">
+        <strong class="small">Nearest places</strong>
+        <button id="nearClose" type="button" class="btn-close btn-sm" aria-label="Close"></button>
+    </div>
+    <div class="px-3 pt-2">
+        <label for="radiusRange" class="form-label small mb-0">Range: <span id="radiusLabel">2 km</span></label>
+        <input id="radiusRange" type="range" class="form-range" min="500" max="10000" step="500" value="2000">
+    </div>
+    <div id="nearList" class="list-group list-group-flush small overflow-auto" style="max-height: 40vh"></div>
+</section>
 
 <!-- Leaflet first, then app.js which uses it -->
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>

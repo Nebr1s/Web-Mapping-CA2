@@ -7,7 +7,7 @@ CA2 reuses the CA1 project set-up (Docker stack, Django, login, security setting
 ## CA2 plan
 
 1. [x] PWA: web app manifest, icons, service worker (offline app shell, cached API data), install prompt
-2. [ ] GPS: "Near me" nearest-places query from the device position, live location marker
+2. [x] GPS: "Near me" nearest-places query from the device position, live location marker
 3. [ ] Geofencing: tell the user which neighbourhood they are in, notify on entering a new one (PostGIS `ST_Contains`)
 4. [ ] External data: OpenStreetMap Overpass API points of interest, proxied and cached by Django
 5. [ ] Spatial analytics: neighbourhood choropleth (place count / density per km²)
@@ -18,6 +18,9 @@ CA2 reuses the CA1 project set-up (Docker stack, Django, login, security setting
 ## Features
 
 - Full-screen Leaflet/OpenStreetMap map with zoom, pan and scale bar
+- **Near me (GPS)**: the browser's Geolocation API tracks the device live (position marker + accuracy circle) and PostGIS returns the places within a range you set with a slider (0.5–10 km, drawn as a dashed circle), closest first, with distances. The list refreshes automatically after you move 100 m
+- 24 seeded Dublin places (pubs, cafés, museums, parks, landmarks) as colour-coded markers with popups
+- **Companion admin site**: add/edit places on a map widget at `/admin/`
 - **Installable PWA**: web app manifest, app icons and an "Install app" button
 - **Works offline**: a service worker caches the app shell, API responses and the map tiles you have viewed, and an offline badge is shown when the connection drops
 - Log in / log out with Django's built-in authentication
@@ -64,7 +67,19 @@ Stop with `docker compose down`. Data is kept in the `db_data` volume, so it sur
 1. Open http://localhost:8080 in Chrome or Edge.
 2. Click **Install app** in the top bar (or the install icon in the address bar) to install it as an app.
 3. Once the page has loaded once, it still opens without a connection; an **Offline** badge appears.
-4. **Log in** (top right) with the test credentials.
+4. Click **Near me** and allow location access. A blue dot marks you, and a panel lists the nearest places. Click one to open its popup on the map. Click **Stop** or × to stop tracking.
+   To test without being in Dublin, use Chrome DevTools > More tools > Sensors > Location (e.g. lat `53.3438`, lng `-6.2546`).
+5. **Log in** (top right) with the test credentials. Staff can manage places in the admin.
+
+## REST API
+
+| Endpoint | Description |
+|---|---|
+| `GET /api/places/` | All places as a GeoJSON FeatureCollection |
+| `GET /api/places/<id>/` | One place (GeoJSON Feature) |
+| `GET /api/places/nearest/?lat=&lng=&radius=2000&limit=5` | Places within `radius` metres (max 50 000), closest first, each with `distance_m`. Bad parameters return 400 |
+
+The nearest query uses GeoDjango's `dwithin` lookup and `Distance` function. These become PostGIS `ST_DWithin` (which uses the GiST spatial index) and `ST_Distance`. `Place.location` is a `geography` column, so both work in metres.
 
 ## Architecture
 
@@ -84,7 +99,7 @@ flowchart LR
     end
 ```
 
-MVC mapping in Django: **Model** = GeoDjango models (added with the CA2 features), **View** = `templates/` + `static/app.js`, **Controller** = `places/views.py` and `places/urls.py`.
+MVC mapping in Django: **Model** = `places/models.py` (GeoDjango `Place`, seeded by migration `0002_seed_places`), **View** = `templates/` + `static/app.js`, **Controller** = `places/views.py` (DRF `PlaceViewSet`), `places/serializers.py` and `places/urls.py`.
 
 PWA files: `static/manifest.json`, `static/icons/`, and the service worker `templates/sw.js`, served at `/sw.js` so it controls the whole site.
 
