@@ -6,6 +6,7 @@ from . import views
 
 router = DefaultRouter()
 router.register("places", views.PlaceViewSet)
+router.register("neighbourhoods", views.NeighbourhoodViewSet)
 
 urlpatterns = [
     path("", views.index, name="index"),

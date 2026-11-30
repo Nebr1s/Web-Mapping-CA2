@@ -36,14 +36,17 @@ services:
 
   # Django app, built from the Dockerfile. Start-up sequence on every start:
   #   migrate -> collectstatic (into the shared volume for Nginx)
-  #   -> create the superuser from .env (|| true: ignore "already exists") -> Gunicorn on port 8000 (internal only)
+  #   -> create the superuser from .env (|| true: ignore "already exists")
+  #   -> load neighbourhoods from OpenStreetMap once, in the background (&) so a slow Overpass never delays start-up
+  #   -> Gunicorn on port 8000 (internal only; 60 s timeout, a first Overpass import of an area can take ~20 s)
   web:
     build: .
     command: >
       sh -c "python manage.py migrate --noinput &&
              python manage.py collectstatic --noinput &&
              (python manage.py createsuperuser --noinput || true) &&
-             gunicorn config.wsgi -b 0.0.0.0:8000 --workers 3"
+             (python manage.py load_neighbourhoods &) &&
+             gunicorn config.wsgi -b 0.0.0.0:8000 --workers 3 --timeout 60"
     environment:
       DATABASE_NAME: ${POSTGRES_DB}
       DATABASE_USER: ${POSTGRES_USER}

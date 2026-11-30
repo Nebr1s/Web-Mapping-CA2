@@ -1,11 +1,12 @@
 {% load static %}// Dublin Spots service worker. Served from /sw.js (not /static/) so its scope covers the whole site.
 
 // shortcut: bump this when the app shell changes, or users keep the old cached files until then
-const VERSION = 'v8';
+const VERSION = 'v11';
 const SHELL = `shell-${VERSION}`;
 const DATA = `data-${VERSION}`;
 const TILES = 'tiles';
 const MAX_TILES = 500;
+const MAX_DATA = 200; // every map pan is a new ?in_bbox= URL, so the API cache needs a cap too
 
 // Files needed to open the app offline. Add any new static file / CDN library here too (and bump VERSION).
 const SHELL_FILES = [
@@ -34,12 +35,21 @@ self.addEventListener('activate', event => {
     );
 });
 
+// Keep only the newest maxEntries responses (cache.keys() lists them oldest first)
+async function trim(cache, maxEntries) {
+    const keys = await cache.keys();
+    await Promise.all(keys.slice(0, keys.length - maxEntries).map(k => cache.delete(k)));
+}
+
 // Network first, falling back to the cache when offline. Used for pages and API data so they are always fresh online.
-async function networkFirst(request, cacheName) {
+async function networkFirst(request, cacheName, maxEntries) {
     const cache = await caches.open(cacheName);
     try {
         const response = await fetch(request);
-        if (response.ok) cache.put(request, response.clone());
+        if (response.ok) {
+            await cache.put(request, response.clone());
+            if (maxEntries) await trim(cache, maxEntries);
+        }
         return response;
     } catch (err) {
         const cached = await cache.match(request);
@@ -56,10 +66,7 @@ async function cacheFirst(request, cacheName, maxEntries) {
     const response = await fetch(request);
     if (response.ok) {
         await cache.put(request, response.clone());
-        if (maxEntries) {
-            const keys = await cache.keys();
-            await Promise.all(keys.slice(0, keys.length - maxEntries).map(k => cache.delete(k)));
-        }
+        if (maxEntries) await trim(cache, maxEntries);
     }
     return response;
 }
@@ -72,7 +79,7 @@ self.addEventListener('fetch', event => {
     if (url.hostname === 'tile.openstreetmap.org') {
         event.respondWith(cacheFirst(request, TILES, MAX_TILES));
     } else if (url.origin === location.origin && url.pathname.startsWith('/api/')) {
-        event.respondWith(networkFirst(request, DATA));
+        event.respondWith(networkFirst(request, DATA, MAX_DATA));
     } else if (request.mode === 'navigate' && url.pathname === '/') {
         event.respondWith(networkFirst(request, SHELL));
     } else if (SHELL_FILES.includes(url.pathname) || SHELL_FILES.includes(url.href)) {
