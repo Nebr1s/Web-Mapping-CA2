@@ -3,15 +3,12 @@ from django.contrib.gis.db import models
 
 
 class Place(models.Model):
-    """A point of interest in Dublin, e.g. a pub or museum. Seeded by migration 0002, plus imports from OpenStreetMap."""
+    """A food & drink venue in Dublin: café, pub or restaurant. Seeded by migration 0002, plus imports from OpenStreetMap."""
 
     class Category(models.TextChoices):
         CAFE = "cafe", "Café"
         PUB = "pub", "Pub"
         RESTAURANT = "restaurant", "Restaurant"
-        MUSEUM = "museum", "Museum"
-        PARK = "park", "Park"
-        LANDMARK = "landmark", "Landmark"
 
     name = models.CharField(max_length=120)
     category = models.CharField(max_length=20, choices=Category.choices)

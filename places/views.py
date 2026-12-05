@@ -1,7 +1,9 @@
 """Views: the single-page app shell and the REST API for places and neighbourhoods."""
-from django.contrib.gis.db.models.functions import Distance
+from django.contrib.gis.db.models import GeometryField
+from django.contrib.gis.db.models.functions import Area, Distance, GeoFunc, Transform
 from django.contrib.gis.geos import Point
 from django.contrib.gis.measure import D
+from django.db.models import Func, OuterRef, Subquery
 from django.http import Http404
 from django.shortcuts import render
 from rest_framework import viewsets
@@ -11,7 +13,14 @@ from rest_framework_gis.filters import InBBoxFilter
 
 from . import overpass
 from .models import Neighbourhood, Place
-from .serializers import NearestQuerySerializer, NeighbourhoodSerializer, PlaceSerializer, PointQuerySerializer
+from .serializers import (NearestQuerySerializer, NeighbourhoodSerializer, NeighbourhoodStatsSerializer,
+                          PlaceSerializer, PointQuerySerializer)
+
+
+class SimplifyPreserveTopology(GeoFunc):
+    """PostGIS ST_SimplifyPreserveTopology(geom, tolerance). GeoDjango has no built-in simplify function."""
+    function = "ST_SimplifyPreserveTopology"
+    output_field = GeometryField(srid=4326)
 
 
 def index(request):
@@ -65,3 +74,18 @@ class NeighbourhoodViewSet(viewsets.ReadOnlyModelViewSet):
         if hood is None:
             raise Http404("Not inside a Dublin neighbourhood")
         return Response(self.get_serializer(hood).data)
+
+    @action(detail=False)
+    def stats(self, request):
+        """Spatial analytics for the choropleth: each neighbourhood with its place count, area and density,
+        all computed by PostGIS in one query:
+        - place_count: correlated subquery ST_CoveredBy(place, boundary), which uses the places' GiST index
+        - area: ST_Area in Irish Transverse Mercator (EPSG:2157), so it comes out in m²
+        - boundary simplified to ~10 m (ST_SimplifyPreserveTopology): plenty for colouring, a fraction of the size"""
+        places_inside = Place.objects.filter(location__coveredby=OuterRef("boundary")).order_by().values("pk")
+        hoods = Neighbourhood.objects.annotate(
+            place_count=Subquery(places_inside.annotate(c=Func("pk", function="COUNT")).values("c")),
+            area=Area(Transform("boundary", 2157)),
+            outline=SimplifyPreserveTopology("boundary", 0.0001),  # tolerance in degrees, ~10 m in Dublin
+        )
+        return Response(NeighbourhoodStatsSerializer(hoods, many=True).data)

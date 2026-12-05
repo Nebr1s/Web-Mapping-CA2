@@ -1,5 +1,6 @@
 """DRF serializers: places and neighbourhoods as GeoJSON, plus validation of the location query parameters."""
 from rest_framework import serializers
+from rest_framework_gis.fields import GeometryField
 from rest_framework_gis.serializers import GeoFeatureModelSerializer
 
 from .models import Neighbourhood, Place
@@ -24,6 +25,25 @@ class NeighbourhoodSerializer(GeoFeatureModelSerializer):
         model = Neighbourhood
         geo_field = "boundary"
         fields = ["id", "name"]
+
+
+class NeighbourhoodStatsSerializer(GeoFeatureModelSerializer):
+    """For /api/neighbourhoods/stats/. Expects the annotations made in NeighbourhoodViewSet.stats."""
+    outline = GeometryField(precision=5)  # 5 decimals ≈ 1 m, trims the JSON further
+    place_count = serializers.IntegerField()
+    area_km2 = serializers.SerializerMethodField()
+    density = serializers.SerializerMethodField()  # places per km²
+
+    class Meta:
+        model = Neighbourhood
+        geo_field = "outline"
+        fields = ["id", "name", "place_count", "area_km2", "density"]
+
+    def get_area_km2(self, obj):
+        return round(obj.area.sq_km, 3)
+
+    def get_density(self, obj):
+        return round(obj.place_count / obj.area.sq_km, 2) if obj.area.sq_km else 0
 
 
 class PointQuerySerializer(serializers.Serializer):

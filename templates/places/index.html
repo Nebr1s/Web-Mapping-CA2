@@ -30,6 +30,7 @@
     <div class="d-flex align-items-center gap-2">
         <span id="offlineBadge" class="badge text-bg-warning d-none" role="status">Offline – showing saved data</span>
         <button id="nearBtn" class="btn btn-sm btn-primary">Near me</button>
+        <button id="densityBtn" class="btn btn-sm btn-outline-light" aria-pressed="false" title="Colour neighbourhoods by places per km²">Density</button>
         <button id="installBtn" class="btn btn-sm btn-warning d-none">Install app</button>
         {% if user.is_authenticated %}
             <span class="text-light small d-none d-sm-inline">Hi, {{ user.username }}</span>

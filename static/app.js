@@ -20,6 +20,16 @@ map.createPane('me').style.zIndex = 450;
 // Register templates/sw.js (served at /sw.js). Browsers only allow this on https:// or localhost.
 if ('serviceWorker' in navigator) {
     navigator.serviceWorker.register('/sw.js').catch(err => console.warn('Service worker failed:', err));
+    // After an update the page is fresh (network first) but this script came from the old cache. Reload once when
+    // the new worker takes over so both match. Skipped on the very first visit (no old worker, nothing stale).
+    const hadWorker = !!navigator.serviceWorker.controller;
+    let reloaded = false;
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+        if (hadWorker && !reloaded) {
+            reloaded = true;
+            location.reload();
+        }
+    });
 }
 
 // Offline badge: cached pages / data still work, anything new needs a connection
@@ -49,7 +59,7 @@ installBtn.addEventListener('click', async () => {
 // ---------- places ----------
 
 // One colour per Place.Category (places/models.py). Circle markers need no icon images, so nothing extra to cache.
-const COLOURS = {cafe: '#8d5524', pub: '#198754', restaurant: '#dc3545', museum: '#6f42c1', park: '#20c997', landmark: '#fd7e14'};
+const COLOURS = {cafe: '#8d5524', pub: '#198754', restaurant: '#dc3545'};
 const MIN_ZOOM = 14; // below this a view can hold thousands of imported OSM places, too many to draw
 
 function popupHtml(f) {
@@ -247,4 +257,97 @@ radiusRange.addEventListener('change', () => {
     // zoom out only if the circle no longer fits; zooming every time would make it look the same size
     if (!map.getBounds().contains(rangeCircle.getBounds())) map.fitBounds(rangeCircle.getBounds());
     searchNearest(me.getLatLng());
+});
+
+// ---------- Spatial analytics: neighbourhood density choropleth ----------
+
+// Each neighbourhood coloured by places per km² (place count and area come from PostGIS, see NeighbourhoodViewSet.stats).
+// Densities are shown as whole numbers. Classes are quartiles of the non-zero densities, so the colours spread evenly
+// whatever the data; 0 gets its own class. With sparse data some quartiles coincide, and then there are fewer classes.
+const densityBtn = document.getElementById('densityBtn');
+const SHADES = ['#fee5d9', '#fcae91', '#fb6a4a', '#cb181d']; // light to dark red, one per class
+let densityLayer = null, legend = null;
+
+// Whole places per km². Anything above 0 counts as at least 1, so 0 always means "no places".
+const perKm2 = d => d > 0 ? Math.max(1, Math.round(d)) : 0;
+
+// Upper bounds of every class but the last: distinct quartiles, below the maximum so the top class is never empty
+function quartileBreaks(densities) {
+    const sorted = densities.map(perKm2).filter(v => v > 0).sort((a, b) => a - b);
+    const quartiles = [0.25, 0.5, 0.75].map(q => sorted[Math.floor(q * (sorted.length - 1))]);
+    return [...new Set(quartiles)].filter(b => b < sorted.at(-1));
+}
+
+// The darkest shades are kept for the top classes, so the busiest areas are dark red however many classes there are
+const shadesFor = breaks => SHADES.slice(SHADES.length - breaks.length - 1);
+
+function shade(density, breaks) {
+    const v = perKm2(density);
+    return v === 0 ? '#f8f9fa' : shadesFor(breaks)[breaks.filter(b => v > b).length];
+}
+
+function densityPopup(p) {
+    const div = document.createElement('div'); // textContent: names come from OpenStreetMap, never trust them as HTML
+    div.append(Object.assign(document.createElement('strong'), {textContent: p.name}), document.createElement('br'),
+        `${p.place_count} places · ${p.area_km2} km²`, document.createElement('br'), `${perKm2(p.density)} places / km²`);
+    return div;
+}
+
+// Legend rows like "0", "1–2", "3–5", "6+" (a single number when a class holds just one value)
+function legendLabels(breaks) {
+    let lo = 1;
+    const labels = breaks.map(b => {
+        const label = lo === b ? `${b}` : `${lo}–${b}`;
+        lo = b + 1;
+        return label;
+    });
+    return [...labels, `${lo}+`];
+}
+
+function densityLegend(breaks) {
+    const control = L.control({position: 'bottomright'});
+    control.onAdd = () => {
+        const div = L.DomUtil.create('div', 'card shadow-sm p-2 small');
+        const labels = legendLabels(breaks);
+        const rows = [['#f8f9fa', '0'], ...shadesFor(breaks).map((c, i) => [c, labels[i]])];
+        // only numbers go into this HTML, so innerHTML is safe here
+        div.innerHTML = '<strong>Places / km²</strong>' + rows.map(([c, label]) =>
+            `<div><span style="display:inline-block;width:12px;height:12px;background:${c};border:1px solid #999"></span> ${label}</div>`
+        ).join('');
+        return div;
+    };
+    return control;
+}
+
+async function showDensity() {
+    const res = await fetch('/api/neighbourhoods/stats/');
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = await res.json();
+    const breaks = quartileBreaks(data.features.map(f => f.properties.density));
+    densityLayer = L.geoJSON(data, {
+        style: f => ({fillColor: shade(f.properties.density, breaks), fillOpacity: 0.6, color: '#666', weight: 1}),
+        onEachFeature: (f, layer) => layer.bindPopup(densityPopup(f.properties)),
+    }).addTo(map).bringToBack(); // same canvas as the markers, drawn underneath them so they stay clickable
+    legend = densityLegend(breaks).addTo(map);
+}
+
+densityBtn.addEventListener('click', () => {
+    if (densityLayer === true) return; // still loading
+    const on = !densityLayer;
+    densityBtn.classList.toggle('active', on);
+    densityBtn.setAttribute('aria-pressed', on);
+    if (!on) {
+        densityLayer.remove();
+        legend.remove();
+        densityLayer = legend = null;
+        return;
+    }
+    densityLayer = true; // placeholder while loading, replaced by the layer in showDensity
+    showDensity().catch(err => {
+        console.warn('Density map failed:', err);
+        densityLayer = null;
+        densityBtn.classList.remove('active');
+        densityBtn.setAttribute('aria-pressed', false);
+        showToast('Could not load the density map.');
+    });
 });

@@ -36,21 +36,22 @@ class NearestTests(TestCase):
         overpass._paused_until = 0.0
 
     def test_closest_first_with_distance(self):
-        # standing at the front gate of Trinity College
-        res = self.client.get(self.URL, {"lat": 53.3444, "lng": -6.2592, "limit": 3})
+        # standing outside The Temple Bar pub
+        res = self.client.get(self.URL, {"lat": 53.3456, "lng": -6.2641, "limit": 3})
         self.assertEqual(res.status_code, 200)
         features = res.json()["features"]
         self.assertEqual(len(features), 3)
         distances = [f["properties"]["distance_m"] for f in features]
         self.assertEqual(distances, sorted(distances))
-        self.assertEqual(features[0]["properties"]["name"], "Trinity College Dublin")
-        self.assertLess(distances[0], 400)
+        self.assertEqual(features[0]["properties"]["name"], "The Temple Bar")
+        self.assertLess(distances[0], 50)
 
     def test_radius_excludes_far_places(self):
-        # Phoenix Park is ~5 km from Trinity, so a 1 km radius around Trinity must not return it
+        # The Brazen Head is ~1.5 km from Trinity College, so a 1 km radius around Trinity must not return it
         res = self.client.get(self.URL, {"lat": 53.3438, "lng": -6.2546, "radius": 1000, "limit": 50})
         names = [f["properties"]["name"] for f in res.json()["features"]]
-        self.assertNotIn("Phoenix Park", names)
+        self.assertIn("Kehoe's", names)
+        self.assertNotIn("The Brazen Head", names)
         self.assertTrue(all(f["properties"]["distance_m"] <= 1000 for f in res.json()["features"]))
 
     def test_bad_parameters_rejected(self):
@@ -63,11 +64,11 @@ class NearestTests(TestCase):
         self.assertIsNone(data["features"][0]["properties"]["distance_m"])
 
     def test_bbox_filter(self):
-        # small box around Trinity College: contains Trinity, not Phoenix Park
+        # small box around Trinity College: contains Kehoe's, not The Brazen Head
         data = self.client.get("/api/places/", {"in_bbox": "-6.26,53.34,-6.25,53.35"}).json()
         names = {f["properties"]["name"] for f in data["features"]}
-        self.assertIn("Trinity College Dublin", names)
-        self.assertNotIn("Phoenix Park", names)
+        self.assertIn("Kehoe's", names)
+        self.assertNotIn("The Brazen Head", names)
 
     def test_places_read_only(self):
         self.assertEqual(self.client.post("/api/places/", {}).status_code, 403)
@@ -79,7 +80,9 @@ class OverpassImportTests(TestCase):
     ELEMENTS = {"elements": [
         {"type": "node", "id": 1, "lat": 53.3440, "lon": -6.2550, "tags": {"amenity": "pub", "name": "Test Pub"}},
         # ways/relations come with a "center" instead of lat/lon
-        {"type": "way", "id": 2, "center": {"lat": 53.3445, "lon": -6.2540}, "tags": {"leisure": "park", "name": "Test Park"}},
+        {"type": "way", "id": 2, "center": {"lat": 53.3445, "lon": -6.2540}, "tags": {"amenity": "fast_food", "name": "Test Chipper"}},
+        # not a venue (in case a server returns more than asked): ignored
+        {"type": "way", "id": 4, "center": {"lat": 53.3439, "lon": -6.2545}, "tags": {"leisure": "park", "name": "Test Park"}},
         # an OSM copy of a seed place: skipped, the seed already has a description
         {"type": "node", "id": 3, "lat": 53.3412, "lon": -6.2598, "tags": {"amenity": "pub", "name": "Kehoe's"}},
     ]}
@@ -91,9 +94,10 @@ class OverpassImportTests(TestCase):
     def test_imports_osm_places(self):
         names = [f["properties"]["name"] for f in self.client.get(self.URL, self.AT_TRINITY).json()["features"]]
         self.assertIn("Test Pub", names)
-        self.assertIn("Test Park", names)
+        self.assertIn("Test Chipper", names)
+        self.assertNotIn("Test Park", names)
         self.assertEqual(names.count("Kehoe's"), 1)
-        self.assertEqual(Place.objects.get(osm_id="way/2").category, "park")
+        self.assertEqual(Place.objects.get(osm_id="way/2").category, "restaurant")
 
     def test_area_is_cached(self):
         self.client.get(self.URL, self.AT_TRINITY)
@@ -136,6 +140,26 @@ class GeofenceTests(TestCase):
         self.assertEqual(self.client.get(self.URL, {"lat": "x", "lng": 0}).status_code, 400)
 
 
+class DensityStatsTests(TestCase):
+    """The choropleth data. The seed migration puts Kehoe's (and other city-centre venues) in the box."""
+
+    def test_counts_area_and_density(self):
+        box = Polygon.from_bbox((-6.26, 53.34, -6.25, 53.35))
+        Neighbourhood.objects.create(name="Trinity", osm_id=1, boundary=MultiPolygon(box))
+        Neighbourhood.objects.create(name="Empty", osm_id=2, boundary=MultiPolygon(Polygon.from_bbox((10, 10, 10.01, 10.01))))
+        res = self.client.get("/api/neighbourhoods/stats/")
+        self.assertEqual(res.status_code, 200)
+        props = {f["properties"]["name"]: f["properties"] for f in res.json()["features"]}
+        expected = Place.objects.filter(location__coveredby=box).count()
+        self.assertGreater(expected, 0)
+        self.assertEqual(props["Trinity"]["place_count"], expected)
+        # 0.01° x 0.01° at 53.3° N ≈ 0.665 km x 1.113 km ≈ 0.74 km²
+        self.assertAlmostEqual(props["Trinity"]["area_km2"], 0.74, delta=0.02)
+        self.assertAlmostEqual(props["Trinity"]["density"], expected / props["Trinity"]["area_km2"], delta=0.1)
+        self.assertEqual(props["Empty"]["place_count"], 0)
+        self.assertEqual(props["Empty"]["density"], 0)
+
+
 def osm_xml(boxes):
     """A tiny OSM XML file: one closed-way boundary relation per (name, minx, miny, maxx, maxy) box."""
     nodes, ways, rels = [], [], []
@@ -169,3 +193,39 @@ class LoadNeighbourhoodsTests(TestCase):
         with mock.patch("places.management.commands.load_neighbourhoods.post") as post:
             call_command("load_neighbourhoods", stdout=StringIO())
         post.assert_not_called()
+
+
+class LoadVenuesTests(TestCase):
+    ELEMENTS = {"elements": [
+        {"type": "node", "id": 10, "lat": 53.3395, "lon": -6.2375, "tags": {"amenity": "cafe", "name": "Dock Café"}},
+    ]}
+
+    def test_load_then_searches_use_the_database(self):
+        body = json.dumps(self.ELEMENTS).encode()
+        with mock.patch("places.overpass.post", return_value=body) as post:
+            call_command("load_venues", stdout=StringIO())
+            self.assertEqual(Place.objects.get(osm_id="node/10").name, "Dock Café")
+            # a "Near me" search at Grand Canal Dock is inside the county circle: no live Overpass call
+            overpass._paused_until = 0.0
+            res = self.client.get("/api/places/nearest/", {"lat": 53.3395, "lng": -6.2375, "radius": 1000})
+            self.assertIn("Dock Café", [f["properties"]["name"] for f in res.json()["features"]])
+            # and a second load is skipped while the first is fresh
+            call_command("load_venues", stdout=StringIO())
+        self.assertEqual(post.call_count, 1)
+
+
+def fake_response(content_type, body=b""):
+    res = mock.MagicMock()
+    res.__enter__.return_value = res
+    res.headers.get_content_type.return_value = content_type
+    res.read.return_value = body
+    return res
+
+
+class OverpassPostTests(TestCase):
+    def test_html_error_page_falls_back_to_next_server(self):
+        # a broken mirror answers 200 with an HTML "runtime error" page: treat it as a failure, try the next server
+        responses = [fake_response("text/html"), fake_response("application/json", b'{"elements": []}')]
+        with mock.patch("urllib.request.urlopen", side_effect=responses) as urlopen:
+            self.assertEqual(overpass.post("query", timeout=5), b'{"elements": []}')
+        self.assertEqual(urlopen.call_count, 2)
