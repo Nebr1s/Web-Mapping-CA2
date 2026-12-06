@@ -21,8 +21,8 @@
         #map { position: absolute; inset: 0; }
         /* Overlays are positioned inside #mapArea, so they always start just below the navbar.
            z-index above Leaflet's panes/controls. */
-        /* "Near me" results, bottom left */
-        #nearPanel { position: absolute; left: 10px; bottom: 30px; z-index: 1000; width: min(320px, calc(100% - 20px)); }
+        /* "Near me" results and the route panel, bottom left (only one is shown at a time) */
+        #nearPanel, #routePanel { position: absolute; left: 10px; bottom: 30px; z-index: 1000; width: min(320px, calc(100% - 20px)); }
         /* Current neighbourhood (geofence) and "you entered ..." toast, centred at the top */
         #hoodBadge, #toast { position: absolute; left: 50%; transform: translateX(-50%); z-index: 1000; }
         #hoodBadge { top: 10px; }
@@ -36,6 +36,7 @@
             .navbar-brand { font-size: 1.05rem; margin-right: .5rem; }
             #hoodBadge { top: 56px; }
             #toast { top: 90px; }
+            #routeList { max-height: 22vh !important; } /* leave room above the panel to see the route */
         }
     </style>
 </head>
@@ -87,6 +88,20 @@
         <input id="radiusRange" type="range" class="form-range" min="500" max="10000" step="500" value="2000">
     </div>
     <div id="nearList" class="list-group list-group-flush small overflow-auto" style="max-height: 40vh"></div>
+</section>
+
+<!-- Directions: the walking route and the venues along it, filled by app.js -->
+<section id="routePanel" class="card shadow d-none" aria-live="polite">
+    <div class="card-header d-flex justify-content-between align-items-center py-1 gap-2">
+        <strong id="routeTitle" class="small text-truncate"></strong>
+        <button id="routeClose" type="button" class="btn-close btn-sm" aria-label="Close route"></button>
+    </div>
+    <div class="px-3 pt-2">
+        <div id="routeSummary" class="small fw-semibold"></div>
+        <label for="bufferRange" class="form-label small mb-0">Venues within <span id="bufferLabel">150 m</span> of the route</label>
+        <input id="bufferRange" type="range" class="form-range" min="25" max="500" step="25" value="150">
+    </div>
+    <div id="routeList" class="list-group list-group-flush small overflow-auto" style="max-height: 35vh"></div>
 </section>
 </div>
 

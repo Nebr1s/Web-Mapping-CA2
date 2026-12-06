@@ -24,6 +24,7 @@ CA2 reuses the CA1 project set-up (Docker stack, Django, login, security setting
 - **Real venues from OpenStreetMap**: on start-up Django imports every named café, pub/bar, restaurant/fast-food place and supermarket in County Dublin (about 4,700) from the Overpass API into PostGIS, so searches never wait on Overpass. A "Near me" search outside that area fetches it live, and the result is cached for 7 days. If Overpass is down, the app keeps working with what is already stored
 - 8 hand-written Dublin venues with descriptions, seeded so the app works before any import
 - **Geofencing**: while tracking, a badge shows which of Dublin's 300 neighbourhoods (electoral divisions) you are in and outlines it on the map. Crossing into another one shows "You entered …" plus a system notification (PostGIS `ST_Contains`)
+- **Directions + detours**: every place's popup has **Directions** (a walking route from your location) and **Start here** (route from that place instead). The route is drawn on the map, and a panel lists the venues within a chosen distance of it (25–500 m) in the order you pass them, e.g. "after 600 m · 40 m off", for detours on the way. PostGIS finds them with `ST_DWithin` on the route line and orders them with `ST_LineLocatePoint`
 - **Search by name**: a search box suggests matching places as you type, closest to the map view first (PostGIS distance sort). Pick one to fly there and open its popup
 - **Density map (spatial analytics)**: the **Density** button colours all 300 neighbourhoods by places per km² (a choropleth with a legend, classes are quartiles). Click a neighbourhood for its place count, area and density. PostGIS computes all of it in one query
 - Places in view (zoom 14+) are loaded with a bounding-box query as you pan, drawn on a canvas so hundreds stay smooth
@@ -163,9 +164,10 @@ is not charged for compute; the data and DNS name are kept).
 4. Click **Near me** and allow location (and notification) access. A blue dot marks you, and a panel lists the places within the range set by the slider. Click one to open its popup on the map. The first search in a new area can take a few seconds while it is fetched from OpenStreetMap.
 5. The badge at the top shows your neighbourhood. Walk (or fake a move) into another one and you get a "You entered …" message and notification. Click **Stop** or × to stop tracking.
    To fake a location, use Chrome DevTools > More tools > Sensors > Location (e.g. Trinity College `53.3438, -6.2546`, then Phoenix Park `53.3559, -6.3298`, two different neighbourhoods).
-6. Type a name (e.g. "Brazen") in the search box at the top right and pick a result, or press Enter for the first one.
-7. Click **Density** to colour the neighbourhoods by places per km²; click again to hide it.
-8. **Log in** (top right) with the test credentials. Staff can manage places in the admin.
+6. Tap a place and choose **Directions** for a walking route from you (or **Start here** first, then Directions on another place). Move the slider to see venues closer to or further from the route; tap one to open it.
+7. Type a name (e.g. "Brazen") in the search box at the top right and pick a result, or press Enter for the first one.
+8. Click **Density** to colour the neighbourhoods by places per km²; click again to hide it.
+9. **Log in** (top right) with the test credentials. Staff can manage places in the admin.
 
 ## REST API
 
@@ -174,6 +176,7 @@ is not charged for compute; the data and DNS name are kept).
 | `GET /api/places/?in_bbox=minLng,minLat,maxLng,maxLat` | Places as a GeoJSON FeatureCollection, optionally only those in a bounding box |
 | `GET /api/places/<id>/` | One place (GeoJSON Feature) |
 | `GET /api/places/search/?q=&lat=&lng=` | Up to 10 places whose name contains `q` (at least 2 characters, case-insensitive), closest to `lat`/`lng` first, each with `distance_m` |
+| `GET /api/places/route/?from_lat=&from_lng=&to_lat=&to_lng=&buffer=150` | Walking route (GeoJSON line with `distance_m`, `duration_s`) plus up to 100 places within `buffer` m of it (10–1000), in route order, each with `along_m` and `distance_m` (off the route). 503 if the routing service is down |
 | `GET /api/places/nearest/?lat=&lng=&radius=2000&limit=5` | Imports the circle from OpenStreetMap if not cached, then returns places within `radius` metres (max 50 000, `limit` max 50), closest first, each with `distance_m` |
 | `GET /api/neighbourhoods/` | All neighbourhoods (GeoJSON polygons) |
 | `GET /api/neighbourhoods/at/?lat=&lng=` | The neighbourhood containing the point, 404 outside County Dublin |
@@ -186,12 +189,14 @@ Spatial queries, all through GeoDjango (no raw SQL) and all using GiST spatial i
 - nearest: `dwithin` + `Distance` become PostGIS `ST_DWithin` and `ST_Distance`. `Place.location` is a `geography` column, so both work in metres.
 - geofence: `boundary__contains` becomes `ST_Contains(boundary, point)`.
 - map view: `in_bbox` becomes the `&&` bounding-box operator.
+- route detours: `location__dwithin=(route_line, D(m=buffer))` becomes `ST_DWithin(place, line)` (index scan, ~70 ms for a 2.5 km city-centre route), `Distance` gives each place's distance off the route, and `LineLocatePoint` (`ST_LineLocatePoint`) its position along it, used for sorting.
 - density map: a correlated subquery counts each neighbourhood's places with `ST_CoveredBy(location, boundary)` (index scan on the places), `ST_Area(ST_Transform(boundary, 2157))` gives the area in m² (Irish Transverse Mercator), and `ST_SimplifyPreserveTopology` (~10 m) plus 5-decimal coordinates cut the response from 1.7 MB to 0.3 MB (84 KB gzipped by Nginx).
 - Overpass cache: an area counts as fetched if an earlier circle contains it, i.e. `ST_Distance(centre, here) <= its radius - radius`.
 
 ### External data (OpenStreetMap)
 
 - **Places**: `places/overpass.py` sends an Overpass QL `around` query and upserts the results (`bulk_create(update_conflicts=True)` on `osm_id`). Each fetched circle is saved as a `FetchedArea`. `manage.py load_venues` fetches one 32 km circle covering all of County Dublin (about 30 s), so every search inside it is answered from PostGIS. Searches outside it fetch their own circle live. If `overpass-api.de` fails (or a mirror answers with an HTML error page), it tries the next server, and if all fail live imports pause for 60 s so users aren't kept waiting.
+- **Walking routes**: `places/routing.py` asks OSRM on the FOSSGIS servers (`routing.openstreetmap.de`, foot profile; the routing behind openstreetmap.org's directions). Routes are cached for an hour, so moving the detour slider doesn't call it again.
 - **Neighbourhoods**: `manage.py load_neighbourhoods` downloads County Dublin's electoral divisions (`admin_level=9`). GDAL's OSM driver (`ogr2ogr`) assembles the boundary relations into multipolygons. OSM also holds older editions of the same areas (1970s divisions, 1986 wards) that overlap the current ones, so the command drops those by name and keeps the smallest polygon wherever two overlap. That leaves 300 neighbourhoods, and every point is in at most one.
 
 ## Architecture
@@ -229,13 +234,14 @@ CA2/
 │   └── wsgi.py                     Entry point Gunicorn uses to run the app
 ├── places/                         The app: models, REST API, Overpass client, tests
 │   ├── models.py                   Place (point, geography), Neighbourhood (multipolygon), FetchedArea (Overpass cache)
-│   ├── views.py                    App shell view + DRF viewsets: places, nearest, search, neighbourhoods, geofence (at), density stats
+│   ├── views.py                    App shell view + DRF viewsets: places, nearest, search, route, neighbourhoods, geofence (at), density stats
 │   ├── serializers.py              GeoJSON serializers + validation of the lat/lng/radius/limit query parameters
 │   ├── urls.py                     DRF router for /api/..., the page at / and the service worker at /sw.js
 │   ├── overpass.py                 OpenStreetMap Overpass API client: imports places around the user, caches areas
+│   ├── routing.py                  OSRM client: walking routes for Directions, cached
 │   ├── admin.py                    Companion admin site: places and neighbourhoods on a map widget
 │   ├── apps.py                     Django app config
-│   ├── tests.py                    API, search, geofence, density stats, Overpass import (mocked) and neighbourhood loader tests
+│   ├── tests.py                    API, search, route (OSRM mocked), geofence, density stats, Overpass import (mocked) and neighbourhood loader tests
 │   ├── management/commands/
 │   │   ├── load_neighbourhoods.py  `manage.py load_neighbourhoods`: Dublin electoral divisions from OSM into PostGIS
 │   │   └── load_venues.py          `manage.py load_venues`: all County Dublin venues from OSM into PostGIS
@@ -250,7 +256,7 @@ CA2/
 │   ├── registration/login.html     Login form for Django's built-in auth views
 │   └── sw.js                       Service worker (offline caching), served at /sw.js so it controls the whole site
 ├── static/
-│   ├── app.js                      All front-end logic: Leaflet map, places, search, GPS tracking, geofence, density map, PWA install
+│   ├── app.js                      All front-end logic: Leaflet map, places, search, GPS tracking, geofence, density map, directions, PWA install
 │   ├── manifest.json               PWA web app manifest (name, icons, colours, standalone display)
 │   └── icons/                      App icons, 192 and 512 px
 ├── nginx/
@@ -281,5 +287,6 @@ CA2/
 - No user sign-up page. Users are created in the Django admin.
 - The public Overpass servers are often overloaded (HTTP 429/502/504, timeouts, or mirrors whose database is down). Dublin is preloaded so this only affects live imports outside the county, which then show the places already stored. If the start-up load fails, run `load_venues` again later.
 - The density map counts the venues mapped in OpenStreetMap, so it reflects how well an area is mapped as well as how many venues it has.
+- Directions use the public FOSSGIS OSRM server, meant for light use. If it is down, Directions shows a message and the rest of the app works. Routes start at your location or at a place, not at any point on the map.
 - Neighbourhoods cover County Dublin only. Elsewhere the badge says "Outside County Dublin".
 - Place names from OpenStreetMap are matched against the seed places by name only, to avoid showing duplicates.

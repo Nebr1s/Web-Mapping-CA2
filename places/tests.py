@@ -247,3 +247,43 @@ class SearchTests(TestCase):
     def test_bad_parameters_rejected(self):
         self.assertEqual(self.client.get(self.URL, {"q": "t", "lat": 53.3, "lng": -6.2}).status_code, 400)  # too short
         self.assertEqual(self.client.get(self.URL, {"q": "tesco"}).status_code, 400)  # no position
+
+
+class RouteTests(TestCase):
+    """OSRM is mocked: a straight 'route' from Kehoe's (off Grafton St) to The Temple Bar pub, about 580 m."""
+    URL = "/api/places/route/"
+    TRIP = {"from_lat": 53.3412, "from_lng": -6.2598, "to_lat": 53.3455, "to_lng": -6.2643}
+    OSRM = {"code": "Ok", "routes": [{"distance": 580.0, "duration": 420.0, "geometry": {
+        "type": "LineString", "coordinates": [[-6.2598, 53.3412], [-6.2643, 53.3455]]}}]}
+
+    def setUp(self):
+        from django.core.cache import cache
+        cache.clear()  # routes are cached between requests
+        self.fetch = self.enterContext(mock.patch("places.routing.fetch", return_value=self.OSRM))
+
+    def test_route_and_places_along_it_in_order(self):
+        res = self.client.get(self.URL, {**self.TRIP, "buffer": 50})
+        self.assertEqual(res.status_code, 200)
+        data = res.json()
+        self.assertEqual(data["route"]["properties"], {"distance_m": 580, "duration_s": 420})
+        places = data["places"]["features"]
+        names = [f["properties"]["name"] for f in places]
+        self.assertEqual(names[0], "Kehoe's")  # at the start
+        self.assertEqual(names[-1], "The Temple Bar")  # at the end
+        self.assertNotIn("The Brazen Head", names)  # ~1 km away
+        along = [f["properties"]["along_m"] for f in places]
+        self.assertEqual(along, sorted(along))
+        self.assertTrue(all(f["properties"]["distance_m"] <= 50 for f in places))
+
+    def test_route_is_cached(self):
+        self.client.get(self.URL, {**self.TRIP, "buffer": 50})
+        self.client.get(self.URL, {**self.TRIP, "buffer": 300})  # slider moved: same trip, no new OSRM call
+        self.assertEqual(self.fetch.call_count, 1)
+
+    def test_routing_down_is_503(self):
+        self.fetch.side_effect = OSError("timed out")
+        self.assertEqual(self.client.get(self.URL, self.TRIP).status_code, 503)
+
+    def test_bad_parameters_rejected(self):
+        self.assertEqual(self.client.get(self.URL, {"from_lat": 53.3}).status_code, 400)
+        self.assertEqual(self.client.get(self.URL, {**self.TRIP, "buffer": 5000}).status_code, 400)

@@ -76,6 +76,13 @@ function popupHtml(f) {
     name.textContent = f.properties.name;
     cat.textContent = f.properties.category;
     desc.textContent = f.properties.description;
+    // Directions to this place (from your location, or from the place picked with "Start here")
+    const buttons = Object.assign(document.createElement('div'), {className: 'd-flex gap-1 mt-2'});
+    const button = (text, cls, onClick) => Object.assign(document.createElement('button'), {
+        type: 'button', className: `btn btn-sm ${cls}`, textContent: text, onclick: onClick,
+    });
+    buttons.append(button('Directions', 'btn-primary', () => directionsTo(f)), button('Start here', 'btn-outline-secondary', () => startFrom(f)));
+    div.append(buttons);
     return div;
 }
 
@@ -132,7 +139,7 @@ async function showNearest(latlng) {
     lastQuery = latlng;
     const radius = Number(radiusRange.value);
     rangeCircle.setLatLng(latlng).setRadius(radius);
-    nearPanel.classList.remove('d-none');
+    if (!trip) nearPanel.classList.remove('d-none'); // the route panel takes this spot while a route is shown
     // The first search of an area imports it from OpenStreetMap, which can take a few seconds.
     // Only shown when there is no list yet, so the list doesn't flash while walking.
     if (!nearList.querySelector('button')) listMessage('Searching…');
@@ -419,3 +426,131 @@ searchBox.addEventListener('submit', e => {
 });
 searchInput.addEventListener('keydown', e => { if (e.key === 'Escape') closeSearch(); });
 map.on('click', closeSearch);
+
+// ---------- Directions + venues along the route ----------
+
+// "Directions" in a place's popup draws a walking route to it (OSRM, via /api/places/route/) and lists the venues
+// within the slider's distance of the route, in the order you pass them, for detours on the way.
+// The route starts at your GPS position, or at a place picked with "Start here".
+const routePanel = document.getElementById('routePanel');
+const routeTitle = document.getElementById('routeTitle');
+const routeSummary = document.getElementById('routeSummary');
+const routeList = document.getElementById('routeList');
+const bufferRange = document.getElementById('bufferRange');
+const bufferLabel = document.getElementById('bufferLabel');
+let routeStart = null; // {name, latlng} from "Start here"; null = start at your location
+let trip = null; // {from, to, fromName, toName} of the route on the map, null when there is none
+const routeLine = L.layerGroup().addTo(map);
+const alongMarkers = {}; // place id -> marker, so the list can open a place's popup
+const alongLayer = placesLayer(8, (f, layer) => { alongMarkers[f.id] = layer; });
+
+const featureLatLng = f => L.latLng(f.geometry.coordinates[1], f.geometry.coordinates[0]);
+
+function routeMessage(text) {
+    routeList.replaceChildren(Object.assign(document.createElement('div'), {className: 'px-3 py-2 text-muted', textContent: text}));
+}
+
+// The live GPS position if "Near me" is on, otherwise ask the browser once
+function myLocation() {
+    if (me) return Promise.resolve(me.getLatLng());
+    return new Promise((resolve, reject) => {
+        if (!('geolocation' in navigator)) return reject(new Error('no geolocation'));
+        navigator.geolocation.getCurrentPosition(
+            ({coords}) => resolve(L.latLng(coords.latitude, coords.longitude)), reject,
+            {enableHighAccuracy: true, timeout: 15000, maximumAge: 30000});
+    });
+}
+
+function startFrom(f) {
+    map.closePopup();
+    routeStart = {name: f.properties.name, latlng: featureLatLng(f)};
+    showToast(`Start: ${f.properties.name}. Now tap your destination and choose Directions.`);
+}
+
+async function directionsTo(f) {
+    map.closePopup();
+    const to = featureLatLng(f);
+    let from = routeStart?.latlng, fromName = routeStart?.name;
+    if (!from) {
+        showToast('Finding your location…');
+        try {
+            from = await myLocation();
+        } catch {
+            return showToast('Allow location access, or tap "Start here" on another place to route from there.');
+        }
+        fromName = 'Your location';
+        toast.classList.add('d-none'); // hide "Finding your location…"
+    }
+    if (from.distanceTo(to) < 20) return showToast('You are already there. Pick a different destination.');
+    trip = {from, to, fromName, toName: f.properties.name};
+    routeLine.clearLayers(); // a new trip: draw its line once it arrives
+    routeList.replaceChildren();
+    routeSummary.textContent = '';
+    showRoute().catch(err => routeMessage(err.message));
+}
+
+async function showRoute() {
+    routeTitle.textContent = `${trip.fromName} → ${trip.toName}`;
+    routePanel.classList.remove('d-none');
+    nearPanel.classList.add('d-none'); // same spot on screen; it comes back when the route is closed
+    if (!routeList.querySelector('button')) routeMessage('Finding a walking route…');
+    const t = trip;
+    const params = new URLSearchParams({
+        from_lat: t.from.lat.toFixed(5), from_lng: t.from.lng.toFixed(5),
+        to_lat: t.to.lat.toFixed(5), to_lng: t.to.lng.toFixed(5), buffer: bufferRange.value,
+    });
+    const res = await fetch(`/api/places/route/?${params}`);
+    if (!res.ok) throw new Error(res.status === 503 ? (await res.json()).detail : 'Could not get a route. Check your connection.');
+    const {route, places} = await res.json();
+    if (trip !== t) return; // closed or replaced while loading
+
+    const newRoute = !routeLine.getLayers().length;
+    if (newRoute) {
+        // Highlighter look: a white casing under a bright line. Not interactive, so places under it stay clickable.
+        const line = style => L.geoJSON(route, {style, interactive: false});
+        routeLine.addLayer(line({color: '#fff', weight: 10, opacity: 0.9})).addLayer(line({color: '#d63384', weight: 6}));
+    }
+    map.removeLayer(viewLayer); // only the venues along the route are shown, the rest come back on close
+    const {distance_m, duration_s} = route.properties;
+    routeSummary.textContent = `${formatDistance(distance_m)} walk · ${Math.max(1, Math.round(duration_s / 60))} min`;
+
+    alongLayer.clearLayers().addData(places);
+    routeList.replaceChildren(...places.features.map(f => {
+        const item = document.createElement('button');
+        item.type = 'button';
+        item.className = 'list-group-item list-group-item-action d-flex justify-content-between';
+        item.append(f.properties.name, Object.assign(document.createElement('span'), {
+            className: 'text-muted ms-2 text-nowrap',
+            textContent: `after ${formatDistance(f.properties.along_m)} · ${formatDistance(f.properties.distance_m)} off`,
+        }));
+        item.addEventListener('click', () => alongMarkers[f.id].openPopup());
+        return item;
+    }));
+    if (!places.features.length) routeMessage(`No venues within ${formatDistance(Number(bufferRange.value))} of the route. Widen the range.`);
+
+    if (newRoute) {
+        // Zoom to the route, clear of the panel (measured now that its list is filled): beside it on wide screens,
+        // above it on phones
+        const panel = routePanel.getBoundingClientRect(), wide = map.getSize().x > 700;
+        map.fitBounds(routeLine.getLayers()[0].getBounds(), {
+            paddingTopLeft: wide ? [panel.width + 40, 40] : [30, 70], // 70: below the search box
+            paddingBottomRight: wide ? [40, 40] : [30, panel.height + 40],
+        });
+    }
+}
+
+function closeRoute() {
+    trip = routeStart = null;
+    routeLine.clearLayers();
+    alongLayer.clearLayers();
+    routeList.replaceChildren();
+    routeSummary.textContent = '';
+    routePanel.classList.add('d-none');
+    viewLayer.addTo(map);
+    if (watchId !== null) nearPanel.classList.remove('d-none'); // give "Near me" its panel back
+}
+document.getElementById('routeClose').addEventListener('click', closeRoute);
+
+// Range slider: the label follows while dragging, the list reloads on release (the route itself is cached server-side)
+bufferRange.addEventListener('input', () => { bufferLabel.textContent = formatDistance(Number(bufferRange.value)); });
+bufferRange.addEventListener('change', () => { if (trip) showRoute().catch(err => routeMessage(err.message)); });

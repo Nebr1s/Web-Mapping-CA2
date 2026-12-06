@@ -46,6 +46,18 @@ class NeighbourhoodStatsSerializer(GeoFeatureModelSerializer):
         return round(obj.place_count / obj.area.sq_km, 2) if obj.area.sq_km else 0
 
 
+class RoutePlaceSerializer(PlaceSerializer):
+    """A place along a route: distance_m is how far it is off the route, along_m how far along the route it lies.
+    Expects the `along` annotation (fraction 0-1 of the route) and the route length in the context."""
+    along_m = serializers.SerializerMethodField()
+
+    class Meta(PlaceSerializer.Meta):
+        fields = PlaceSerializer.Meta.fields + ["along_m"]
+
+    def get_along_m(self, obj):
+        return round(obj.along * self.context["route_length"])
+
+
 class PointQuerySerializer(serializers.Serializer):
     """?lat=&lng= : the device position from the browser's Geolocation API."""
     lat = serializers.FloatField(min_value=-90, max_value=90)
@@ -55,6 +67,15 @@ class PointQuerySerializer(serializers.Serializer):
 class SearchQuerySerializer(PointQuerySerializer):
     """?q=&lat=&lng= : name search, sorted by distance from lat/lng"""
     q = serializers.CharField(min_length=2, max_length=100)
+
+
+class RouteQuerySerializer(serializers.Serializer):
+    """?from_lat=&from_lng=&to_lat=&to_lng=&buffer= : a walking trip, and how far off it to look for places (m)."""
+    from_lat = serializers.FloatField(min_value=-90, max_value=90)
+    from_lng = serializers.FloatField(min_value=-180, max_value=180)
+    to_lat = serializers.FloatField(min_value=-90, max_value=90)
+    to_lng = serializers.FloatField(min_value=-180, max_value=180)
+    buffer = serializers.IntegerField(min_value=10, max_value=1000, default=150)
 
 
 class NearestQuerySerializer(PointQuerySerializer):

@@ -1,20 +1,30 @@
 """Views: the single-page app shell and the REST API for places and neighbourhoods."""
-from django.contrib.gis.db.models import GeometryField
-from django.contrib.gis.db.models.functions import Area, Distance, GeoFunc, Transform
+import json
+
+from django.contrib.gis.db.models import GeometryField, PointField
+from django.contrib.gis.db.models.functions import Area, Distance, GeoFunc, LineLocatePoint, Transform
 from django.contrib.gis.geos import Point
 from django.contrib.gis.measure import D
 from django.db.models import Func, OuterRef, Subquery
+from django.db.models.functions import Cast
 from django.http import Http404
 from django.shortcuts import render
 from rest_framework import viewsets
 from rest_framework.decorators import action
+from rest_framework.exceptions import APIException
 from rest_framework.response import Response
 from rest_framework_gis.filters import InBBoxFilter
 
-from . import overpass
+from . import overpass, routing
 from .models import Neighbourhood, Place
 from .serializers import (NearestQuerySerializer, NeighbourhoodSerializer, NeighbourhoodStatsSerializer,
-                          PlaceSerializer, PointQuerySerializer, SearchQuerySerializer)
+                          PlaceSerializer, PointQuerySerializer, RoutePlaceSerializer, RouteQuerySerializer,
+                          SearchQuerySerializer)
+
+
+class RoutingUnavailable(APIException):
+    status_code = 503
+    default_detail = "The routing service is not available"
 
 
 class SimplifyPreserveTopology(GeoFunc):
@@ -38,7 +48,8 @@ def query_point(request, serializer_class):
 
 class PlaceViewSet(viewsets.ReadOnlyModelViewSet):
     """GET /api/places/ (GeoJSON; ?in_bbox=minLng,minLat,maxLng,maxLat for the map view), /api/places/<id>/,
-    /api/places/nearest/?lat=&lng=&radius=&limit= and /api/places/search/?q=&lat=&lng="""
+    /api/places/nearest/?lat=&lng=&radius=&limit=, /api/places/search/?q=&lat=&lng= and
+    /api/places/route/?from_lat=&from_lng=&to_lat=&to_lng=&buffer="""
     queryset = Place.objects.all()
     serializer_class = PlaceSerializer
     filter_backends = [InBBoxFilter]
@@ -70,6 +81,36 @@ class PlaceViewSet(viewsets.ReadOnlyModelViewSet):
             .order_by("distance")[:10]
         )
         return Response(self.get_serializer(places, many=True).data)
+
+    @action(detail=False)
+    def route(self, request):
+        """A walking route (from OSRM, see routing.py) plus the places within `buffer` metres of it, in the order you
+        pass them. ST_DWithin(place, route line) finds them with the spatial index, ST_Distance gives how far off the
+        route each one is, and ST_LineLocatePoint how far along it (as a fraction of the line)."""
+        params = RouteQuerySerializer(data=request.query_params)
+        params.is_valid(raise_exception=True)
+        p = {k: round(v, 5) if isinstance(v, float) else v for k, v in params.validated_data.items()}
+        try:
+            line, length, duration = routing.walking_route(p["from_lat"], p["from_lng"], p["to_lat"], p["to_lng"])
+        except routing.RoutingError as err:
+            raise RoutingUnavailable(str(err))
+        places = (
+            Place.objects.filter(location__dwithin=(line, D(m=p["buffer"])))
+            .annotate(
+                distance=Distance("location", line),
+                # LineLocatePoint needs plain geometry; location is a geography column, hence the cast
+                along=LineLocatePoint(line, Cast("location", PointField(srid=4326))),
+            )
+            .order_by("along")[:100]
+        )
+        return Response({
+            "route": {
+                "type": "Feature",
+                "geometry": json.loads(line.geojson),
+                "properties": {"distance_m": round(length), "duration_s": round(duration)},
+            },
+            "places": RoutePlaceSerializer(places, many=True, context={"route_length": length}).data,
+        })
 
 
 class NeighbourhoodViewSet(viewsets.ReadOnlyModelViewSet):
