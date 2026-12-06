@@ -19,7 +19,7 @@ CA2 reuses the CA1 project set-up (Docker stack, Django, login, security setting
 
 ## Features
 
-- Full-screen Leaflet/OpenStreetMap map with zoom, pan and scale bar
+- Full-screen Leaflet/OpenStreetMap map (greyscale tiles so the data stands out) with floating controls: a search pill at the top, a tool rail on the left (Near me, Density, Add), an account button top right. Results and directions open as bottom sheets on phones and as a floating card on wide screens
 - **Near me (GPS)**: the browser's Geolocation API tracks the device live (position marker + accuracy circle) and PostGIS returns the places within a range you set with a slider (0.5–10 km, drawn as a dashed circle), closest first, with distances. The list refreshes automatically after you move 100 m
 - **Real venues from OpenStreetMap**: on start-up Django imports every named café, pub/bar, restaurant/fast-food place and supermarket in County Dublin (about 4,700) from the Overpass API into PostGIS, so searches never wait on Overpass. A "Near me" search outside that area fetches it live, and the result is cached for 7 days. If Overpass is down, the app keeps working with what is already stored
 - 8 hand-written Dublin venues with descriptions, seeded so the app works before any import
@@ -31,7 +31,7 @@ CA2 reuses the CA1 project set-up (Docker stack, Django, login, security setting
 - **Colour key** for the dots (café, pub, restaurant, supermarket), shown at street-level zoom
 - Places in view (zoom 14+) are loaded with a bounding-box query as you pan, drawn on a canvas so hundreds stay smooth
 - **Companion admin site**: add/edit places and browse neighbourhoods on a map widget at `/admin/`
-- **Installable PWA**: web app manifest, app icons and an "Install app" button
+- **Installable PWA**: web app manifest, app icons and an install button (download icon, top right)
 - **Works offline**: a service worker caches the app shell, API responses and the map tiles you have viewed, and an offline badge is shown when the connection drops
 - **Accounts + add your own places**: create an account (sign-up page) or log in, then **+ Add** and tap the map to add a place (name, category, description). It's stored in PostGIS and shown to everyone. Your own places get **Edit** / **Delete**; nobody else can change them. New places must be inside County Dublin (checked with PostGIS `ST_Contains`)
 - Fully containerised: Django + Gunicorn, PostGIS, pgAdmin 4 and Nginx reverse proxy on an isolated Docker network
@@ -161,15 +161,15 @@ is not charged for compute; the data and DNS name are kept).
 ## User guide
 
 1. Open http://localhost:8080 in Chrome or Edge.
-2. Click **Install app** in the top bar (or the install icon in the address bar) to install it as an app.
+2. Click the **download icon** under the account button (or the install icon in the address bar) to install it as an app.
 3. Once the page has loaded once, it still opens without a connection; an **Offline** badge appears.
-4. Click **Near me** and allow location (and notification) access. A blue dot marks you, and a panel lists the places within the range set by the slider. Click one to open its popup on the map. The first search in a new area can take a few seconds while it is fetched from OpenStreetMap.
+4. Click **Near me** and allow location (and notification) access. A lime dot marks you, and a sheet lists the places within the range set by the slider. Click one to open its popup on the map. The first search in a new area can take a few seconds while it is fetched from OpenStreetMap.
 5. The badge at the top shows your neighbourhood. Walk (or fake a move) into another one and you get a "You entered …" message and notification. Click **Stop** or × to stop tracking.
    To fake a location, use Chrome DevTools > More tools > Sensors > Location (e.g. Trinity College `53.3438, -6.2546`, then Phoenix Park `53.3559, -6.3298`, two different neighbourhoods).
 6. Tap a place and choose **Directions** for a walking route from you (or **Start here** first, then Directions on another place). Move the slider to see venues closer to or further from the route; tap one to open it.
-7. Type a name (e.g. "Brazen") in the search box at the top right and pick a result, or press Enter for the first one.
+7. Type a name (e.g. "Brazen") in the search bar at the top and pick a result, or press Enter for the first one.
 8. Click **Density** to colour the neighbourhoods by places per km²; click again to hide it.
-9. **Log in** (top right), or **Create one** on the login page. Tap **+ Add**, tap the map (it zooms in first if you are far out), fill in the form and **Save**. Open your place to **Edit** or **Delete** it. The test account can also open `/admin/`.
+9. Tap the **account button** (top right) to **Log in** or **Create account**. Tap **Add** in the left rail, tap the map (it zooms in first if you are far out), fill in the form and **Save**. Open your place to **Edit** or **Delete** it. The test account can also open `/admin/`.
 
 ## REST API
 

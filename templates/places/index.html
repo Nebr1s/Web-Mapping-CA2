@@ -2,108 +2,196 @@
 <html lang="en">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <!-- Django's default same-origin Referrer-Policy makes OSM serve "Access blocked" tiles -->
     <meta name="referrer" content="no-referrer-when-downgrade">
     <title>Dublin Spots</title>
     <!-- PWA: manifest makes the app installable; theme-color tints the mobile browser bar -->
     <link rel="manifest" href="{% static 'manifest.json' %}">
-    <meta name="theme-color" content="#212529">
+    <meta name="theme-color" content="#111111">
     <link rel="apple-touch-icon" href="{% static 'icons/icon-192.png' %}">
     <!-- These CDN URLs are also cached by templates/sw.js, keep the two lists in sync -->
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css">
     <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
     <style>
-        /* Full-screen app: navbar on top, the map area takes whatever height is left. The navbar may wrap onto two
-           lines on narrow phones, so nothing here assumes its height. dvh = the visible height on mobile browsers. */
-        body { display: flex; flex-direction: column; height: 100vh; height: 100dvh; margin: 0; }
+        /* Look: greyscale map, white floating controls, black ("ink") buttons, one lime accent.
+           Everything floats over a full-screen map; nothing assumes a fixed header height. */
+        :root { --ink: #111; --lime: #c6f432; --shadow: 0 4px 18px rgba(0, 0, 0, .14); }
+        body { display: flex; flex-direction: column; height: 100vh; height: 100dvh; margin: 0; color: var(--ink); }
         #mapArea { position: relative; flex: 1; min-height: 0; }
         #map { position: absolute; inset: 0; }
-        /* Overlays are positioned inside #mapArea, so they always start just below the navbar.
-           z-index above Leaflet's panes/controls. */
-        /* "Near me" results and the route panel, bottom left (only one is shown at a time) */
-        #nearPanel, #routePanel { position: absolute; left: 10px; bottom: 30px; z-index: 1000; width: min(320px, calc(100% - 20px)); }
-        /* Current neighbourhood (geofence) and "you entered ..." toast, centred at the top */
-        #hoodBadge, #toast { position: absolute; left: 50%; transform: translateX(-50%); z-index: 1000; }
-        #hoodBadge { top: 10px; }
-        #toast { top: 44px; max-width: calc(100% - 20px); }
-        /* Place search, top right (the zoom buttons are top left) */
-        #searchBox { position: absolute; top: 10px; right: 10px; z-index: 1001; width: min(300px, calc(100% - 70px)); }
-        #searchResults { max-height: 50vh; overflow-y: auto; }
-        /* Phones: smaller title so the buttons fit on one line more often; the search box takes the top row of the
-           map, so the badge and toast move below it */
-        @media (max-width: 576px) {
-            .navbar-brand { font-size: 1.05rem; margin-right: .5rem; }
-            #hoodBadge { top: 56px; }
-            #toast { top: 90px; }
-            #routeList { max-height: 22vh !important; } /* leave room above the panel to see the route */
+        /* Greyscale tiles so the coloured places, route and choropleth stand out (the OSM data is unchanged) */
+        .leaflet-tile-pane { filter: grayscale(1) brightness(1.04) contrast(.92); }
+
+        /* Floating controls: z-index above Leaflet's panes and controls */
+        .float { position: absolute; z-index: 1000; }
+        .round-btn { width: 44px; height: 44px; border-radius: 50%; border: 0; background: #fff; color: var(--ink);
+                     box-shadow: var(--shadow); display: grid; place-items: center; text-decoration: none; }
+        .round-btn svg, .rail-btn svg { width: 22px; height: 22px; }
+
+        /* Search pill, top */
+        #searchBox { top: 12px; left: 12px; right: 68px; z-index: 1002; }
+        #searchBox .search-icon { position: absolute; left: 15px; top: 12px; width: 20px; height: 20px; color: #888; pointer-events: none; }
+        #searchInput { border-radius: 999px; border: 0; height: 44px; padding-left: 44px; box-shadow: var(--shadow); }
+        #searchResults { border-radius: 16px; overflow: hidden; max-height: 50vh; overflow-y: auto; box-shadow: var(--shadow); }
+
+        /* Account, install and offline, top right */
+        #rightCol { top: 12px; right: 12px; z-index: 1003; display: flex; flex-direction: column; align-items: flex-end; gap: 8px; }
+        #account summary { list-style: none; cursor: pointer; }
+        #account summary::-webkit-details-marker { display: none; }
+        #account .card { position: absolute; right: 0; top: 52px; width: 220px; border: 0; border-radius: 16px; box-shadow: var(--shadow); }
+        #offlineBadge { background: var(--ink); color: var(--lime); }
+
+        /* Tool rail, left: icon + label buttons; the active one turns ink with a lime icon */
+        #rail { left: 12px; top: 68px; background: #fff; border-radius: 18px; padding: 6px; box-shadow: var(--shadow);
+                display: flex; flex-direction: column; gap: 4px; }
+        .rail-btn { width: 58px; border: 0; background: none; border-radius: 13px; padding: 8px 0 6px; color: var(--ink);
+                    display: flex; flex-direction: column; align-items: center; gap: 3px; font-size: 11px; font-weight: 500; }
+        .rail-btn:hover { background: #f1f1f1; }
+        .rail-btn.active { background: var(--ink); color: var(--lime); }
+
+        /* Neighbourhood badge and toast, centred at the top */
+        #hoodBadge, #toast { left: 50%; transform: translateX(-50%); background: var(--ink); color: #fff; border-radius: 999px;
+                             box-shadow: var(--shadow); white-space: nowrap; }
+        #hoodBadge { top: 68px; padding: 7px 14px; font-size: 14px; font-weight: 600; }
+        #toast { top: 110px; padding: 8px 16px; font-size: 14px; white-space: normal; text-align: center; max-width: calc(100% - 24px); }
+
+        /* Bottom sheets ("Near me" results, directions): full width on phones, a floating card on wide screens.
+           Only one is shown at a time. */
+        .sheet { position: absolute; z-index: 1001; left: 0; right: 0; bottom: 0; background: #fff; border-radius: 24px 24px 0 0;
+                 box-shadow: 0 -4px 24px rgba(0, 0, 0, .16); display: flex; flex-direction: column; max-height: 60%;
+                 padding-bottom: env(safe-area-inset-bottom); }
+        .sheet-handle { width: 40px; height: 5px; border-radius: 3px; background: #ddd; margin: 8px auto 2px; }
+        .sheet-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 16px 0; }
+        .sheet-head h2 { font-size: 1.15rem; font-weight: 700; margin: 0; }
+        .sheet .list-group { overflow-y: auto; min-height: 0; }
+        .sheet .list-group-item { border-left: 0; border-right: 0; padding: .6rem 1rem; }
+        .close-btn { width: 32px; height: 32px; border-radius: 50%; border: 0; background: #f1f1f1; flex: none; }
+
+        /* Buttons, sliders, popups and legends in the same style */
+        .btn { border-radius: 999px; }
+        .btn-primary { --bs-btn-bg: var(--ink); --bs-btn-border-color: var(--ink); --bs-btn-hover-bg: #333; --bs-btn-hover-border-color: #333;
+                       --bs-btn-active-bg: #000; --bs-btn-active-border-color: #000; }
+        .btn-success { --bs-btn-bg: var(--lime); --bs-btn-color: var(--ink); --bs-btn-border-color: var(--lime);
+                       --bs-btn-hover-bg: #b4e21f; --bs-btn-hover-color: var(--ink); --bs-btn-hover-border-color: #b4e21f; }
+        .form-range::-webkit-slider-thumb { background: var(--ink); }
+        .form-range::-moz-range-thumb { background: var(--ink); }
+        .form-range:focus::-webkit-slider-thumb { box-shadow: 0 0 0 .25rem rgba(198, 244, 50, .6); }
+        .leaflet-popup-content-wrapper { border-radius: 18px; box-shadow: var(--shadow); }
+        .leaflet-control-zoom { border: 0 !important; box-shadow: var(--shadow) !important; border-radius: 12px !important; overflow: hidden; }
+        .leaflet-bottom.leaflet-right .card { border: 0; border-radius: 14px; box-shadow: var(--shadow); }
+        .leaflet-top.leaflet-right { top: 64px; } /* zoom buttons below the account button */
+
+        /* Phones: pinch to zoom instead of the +/- buttons; lists leave room above to see the map */
+        @media (max-width: 767px) {
+            .leaflet-control-zoom { display: none; }
+            .sheet .list-group { max-height: 30vh; }
+        }
+        /* Wide screens: search beside the rail, sheets as a floating card bottom left */
+        @media (min-width: 768px) {
+            #rail { top: 16px; left: 16px; }
+            #searchBox { top: 16px; left: 96px; right: auto; width: 380px; }
+            #rightCol { top: 16px; right: 16px; }
+            #hoodBadge { top: 18px; }
+            #toast { top: 64px; }
+            .sheet { left: 96px; right: auto; bottom: 16px; width: 380px; border-radius: 24px; max-height: calc(100% - 96px); }
+            .sheet .list-group { max-height: 40vh; }
+            .sheet-handle { display: none; }
+            .sheet-head { padding-top: 14px; }
         }
     </style>
 </head>
 <!-- data-user: the logged-in username (empty when logged out); app.js uses it to show Edit/Delete on your places -->
 <body data-user="{{ user.username }}">
-<!-- Top bar. user.is_authenticated comes from Django's auth context processor. -->
-<nav class="navbar navbar-dark bg-dark px-3">
-    <a class="navbar-brand" href="/">Dublin Spots</a>
-    <div class="d-flex align-items-center gap-2">
-        <span id="offlineBadge" class="badge text-bg-warning d-none" role="status">Offline – showing saved data</span>
-        <button id="nearBtn" class="btn btn-sm btn-primary">Near me</button>
-        <button id="densityBtn" class="btn btn-sm btn-outline-light" aria-pressed="false" title="Colour neighbourhoods by places per km²">Density</button>
-        <button id="installBtn" class="btn btn-sm btn-warning d-none">Install app</button>
-        {% if user.is_authenticated %}
-            <button id="addBtn" class="btn btn-sm btn-success" title="Add a place to the map">+ Add</button>
-            <span class="text-light small d-none d-md-inline">Hi, {{ user.username }}</span>
-            <!-- Django 5 only allows logout by POST, hence a form instead of a link -->
-            <form method="post" action="{% url 'logout' %}" class="m-0">
-                {% csrf_token %}
-                <button class="btn btn-sm btn-light">Log out</button>
-            </form>
-        {% else %}
-            <a class="btn btn-sm btn-light" href="{% url 'login' %}">Log in</a>
-        {% endif %}
-    </div>
-</nav>
 
 <!-- The map and everything floating over it -->
 <div id="mapArea">
 <main id="map" role="application" aria-label="Map of Dublin"></main>
 
-<!-- Geofence: filled by app.js. role=status/alert so screen readers announce changes. -->
-<span id="hoodBadge" class="badge text-bg-dark fs-6 shadow d-none" role="status"></span>
-<div id="toast" class="alert alert-primary shadow py-2 px-3 d-none" role="alert"></div>
-
 <!-- Place search: app.js fills the result list as you type (closest to the map centre first) -->
-<form id="searchBox" role="search">
-    <input id="searchInput" type="search" class="form-control shadow" placeholder="Search places…"
+<form id="searchBox" class="float" role="search">
+    <svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+    <input id="searchInput" type="search" class="form-control" placeholder="Search Dublin Spots…"
            aria-label="Search places by name" aria-controls="searchResults" autocomplete="off">
-    <div id="searchResults" class="list-group shadow mt-1 small d-none" aria-live="polite"></div>
+    <div id="searchResults" class="list-group mt-2 small d-none" aria-live="polite"></div>
 </form>
 
-<!-- Nearest places, filled by app.js. aria-live so screen readers announce new results. -->
-<section id="nearPanel" class="card shadow d-none" aria-live="polite">
-    <div class="card-header d-flex justify-content-between align-items-center py-1">
-        <strong class="small">Nearest places</strong>
-        <button id="nearClose" type="button" class="btn-close btn-sm" aria-label="Close"></button>
+<!-- Account (log in / sign up, or log out), install, offline. user.is_authenticated comes from Django's auth context. -->
+<div id="rightCol" class="float">
+    <details id="account">
+        <summary class="round-btn" aria-label="Account">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 4-6 8-6s8 2 8 6"/></svg>
+        </summary>
+        <div class="card p-3 small">
+            {% if user.is_authenticated %}
+                <div class="mb-2">Signed in as <strong>{{ user.username }}</strong></div>
+                <!-- Django 5 only allows logout by POST, hence a form instead of a link -->
+                <form method="post" action="{% url 'logout' %}" class="m-0">
+                    {% csrf_token %}
+                    <button class="btn btn-sm btn-primary w-100">Log out</button>
+                </form>
+            {% else %}
+                <div class="mb-2">Log in to add your own places.</div>
+                <a class="btn btn-sm btn-primary w-100 mb-2" href="{% url 'login' %}">Log in</a>
+                <a class="btn btn-sm btn-outline-secondary w-100" href="{% url 'signup' %}">Create account</a>
+            {% endif %}
+        </div>
+    </details>
+    <button id="installBtn" class="round-btn d-none" title="Install app" aria-label="Install app">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></svg>
+    </button>
+    <span id="offlineBadge" class="badge rounded-pill d-none" role="status">Offline</span>
+</div>
+
+<!-- Tool rail. app.js toggles .active and changes the label (e.g. Near me -> Stop). -->
+<nav id="rail" class="float" aria-label="Tools">
+    <button id="nearBtn" class="rail-btn" title="Places near you (GPS)">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2.5" fill="currentColor"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg>
+        <span>Near me</span>
+    </button>
+    <button id="densityBtn" class="rail-btn" aria-pressed="false" title="Colour neighbourhoods by places per km²">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 2 8l10 5 10-5-10-5z"/><path d="m2 12 10 5 10-5"/><path d="m2 16 10 5 10-5"/></svg>
+        <span>Density</span>
+    </button>
+    {% if user.is_authenticated %}
+    <button id="addBtn" class="rail-btn" title="Add a place to the map">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+        <span>Add</span>
+    </button>
+    {% endif %}
+</nav>
+
+<!-- Geofence: filled by app.js. role=status/alert so screen readers announce changes. -->
+<span id="hoodBadge" class="float d-none" role="status"></span>
+<div id="toast" class="float d-none" role="alert"></div>
+
+<!-- Nearest places (bottom sheet), filled by app.js. aria-live so screen readers announce new results. -->
+<section id="nearPanel" class="sheet d-none" aria-live="polite">
+    <div class="sheet-handle"></div>
+    <div class="sheet-head">
+        <h2>Near you</h2>
+        <button id="nearClose" type="button" class="close-btn" aria-label="Close">✕</button>
     </div>
-    <div class="px-3 pt-2">
-        <label for="radiusRange" class="form-label small mb-0">Range: <span id="radiusLabel">2 km</span></label>
+    <div class="px-3 pt-1">
+        <label for="radiusRange" class="form-label small text-muted mb-0">Range: <span id="radiusLabel">2 km</span></label>
         <input id="radiusRange" type="range" class="form-range" min="500" max="10000" step="500" value="2000">
     </div>
-    <div id="nearList" class="list-group list-group-flush small overflow-auto" style="max-height: 40vh"></div>
+    <div id="nearList" class="list-group list-group-flush small"></div>
 </section>
 
-<!-- Directions: the walking route and the venues along it, filled by app.js -->
-<section id="routePanel" class="card shadow d-none" aria-live="polite">
-    <div class="card-header d-flex justify-content-between align-items-center py-1 gap-2">
-        <strong id="routeTitle" class="small text-truncate"></strong>
-        <button id="routeClose" type="button" class="btn-close btn-sm" aria-label="Close route"></button>
+<!-- Directions (bottom sheet): the walking route and the venues along it, filled by app.js -->
+<section id="routePanel" class="sheet d-none" aria-live="polite">
+    <div class="sheet-handle"></div>
+    <div class="sheet-head">
+        <h2 id="routeTitle" class="text-truncate"></h2>
+        <button id="routeClose" type="button" class="close-btn" aria-label="Close route">✕</button>
     </div>
-    <div class="px-3 pt-2">
+    <div class="px-3 pt-1">
         <div id="routeSummary" class="small fw-semibold"></div>
-        <label for="bufferRange" class="form-label small mb-0">Venues within <span id="bufferLabel">150 m</span> of the route</label>
+        <label for="bufferRange" class="form-label small text-muted mb-0">Venues within <span id="bufferLabel">150 m</span> of the route</label>
         <input id="bufferRange" type="range" class="form-range" min="25" max="500" step="25" value="150">
     </div>
-    <div id="routeList" class="list-group list-group-flush small overflow-auto" style="max-height: 35vh"></div>
+    <div id="routeList" class="list-group list-group-flush small"></div>
 </section>
 </div>
 
