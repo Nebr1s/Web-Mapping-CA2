@@ -1,7 +1,7 @@
 {% load static %}// Dublin Spots service worker. Served from /sw.js (not /static/) so its scope covers the whole site.
 
 // shortcut: bump this when the app shell changes, or users keep the old cached files until then
-const VERSION = 'v24';
+const VERSION = 'v25';
 const SHELL = `shell-${VERSION}`;
 const DATA = `data-${VERSION}`;
 const TILES = 'tiles';

@@ -1,5 +1,5 @@
 {% load static %}<!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-bs-theme="dark">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
@@ -8,78 +8,96 @@
     <title>Dublin Spots</title>
     <!-- PWA: manifest makes the app installable; theme-color tints the mobile browser bar -->
     <link rel="manifest" href="{% static 'manifest.json' %}">
-    <meta name="theme-color" content="#111111">
+    <meta name="theme-color" content="#2a3843">
     <link rel="apple-touch-icon" href="{% static 'icons/icon-192.png' %}">
     <!-- These CDN URLs are also cached by templates/sw.js, keep the two lists in sync -->
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css">
     <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
     <style>
-        /* Look: greyscale map, white floating controls, black ("ink") buttons, one lime accent.
-           Everything floats over a full-screen map; nothing assumes a fixed header height. */
-        :root { --ink: #111; --lime: #c6f432; --shadow: 0 4px 18px rgba(0, 0, 0, .14); }
-        body { display: flex; flex-direction: column; height: 100vh; height: 100dvh; margin: 0; color: var(--ink); }
+        /* Colour scheme: slate map and surfaces, lighter slate for lines and hover, magenta/pink accents.
+           Bootstrap runs in dark mode (data-bs-theme on <html>) with its colours set to this palette. */
+        :root, [data-bs-theme=dark] {
+            --slate: #2a3843; --slate-2: #4f6172; --magenta: #f2088a; --pink: #ff096c; --text: #e8eef3; --muted: #a9b6c2;
+            --shadow: 0 4px 18px rgba(0, 0, 0, .35);
+            --bs-body-bg: var(--slate); --bs-body-color: var(--text); --bs-secondary-color: var(--muted);
+            --bs-border-color: var(--slate-2); --bs-tertiary-bg: #34434f; --bs-emphasis-color: #fff;
+            --bs-link-color: var(--pink); --bs-link-hover-color: var(--magenta);
+            --bs-list-group-bg: var(--slate); --bs-list-group-action-hover-bg: #34434f;
+        }
+        body { display: flex; flex-direction: column; height: 100vh; height: 100dvh; margin: 0; }
         #mapArea { position: relative; flex: 1; min-height: 0; }
-        #map { position: absolute; inset: 0; }
-        /* Greyscale tiles so the coloured places, route and choropleth stand out (the OSM data is unchanged) */
-        .leaflet-tile-pane { filter: grayscale(1) brightness(1.04) contrast(.92); }
+        #map { position: absolute; inset: 0; background: var(--slate); }
+        /* OpenStreetMap tiles recoloured by the #slate filter below: light land -> slate, black labels -> light */
+        .leaflet-tile-pane { filter: url(#slate); }
 
         /* Floating controls: z-index above Leaflet's panes and controls */
         .float { position: absolute; z-index: 1000; }
-        .round-btn { width: 44px; height: 44px; border-radius: 50%; border: 0; background: #fff; color: var(--ink);
-                     box-shadow: var(--shadow); display: grid; place-items: center; text-decoration: none; }
+        .round-btn { width: 44px; height: 44px; border-radius: 50%; border: 1px solid var(--slate-2); background: var(--slate);
+                     color: var(--text); box-shadow: var(--shadow); display: grid; place-items: center; text-decoration: none; }
         .round-btn svg, .rail-btn svg { width: 22px; height: 22px; }
 
         /* Search pill, top */
         #searchBox { top: 12px; left: 12px; right: 68px; z-index: 1002; }
-        #searchBox .search-icon { position: absolute; left: 15px; top: 12px; width: 20px; height: 20px; color: #888; pointer-events: none; }
-        #searchInput { border-radius: 999px; border: 0; height: 44px; padding-left: 44px; box-shadow: var(--shadow); }
+        #searchBox .search-icon { position: absolute; left: 15px; top: 12px; width: 20px; height: 20px; color: var(--muted); pointer-events: none; }
+        #searchInput { border-radius: 999px; border: 1px solid var(--slate-2); background: var(--slate); color: var(--text);
+                       height: 44px; padding-left: 44px; box-shadow: var(--shadow); }
+        #searchInput::placeholder { color: var(--muted); }
+        #searchInput:focus { border-color: var(--magenta); box-shadow: 0 0 0 .2rem rgba(242, 8, 138, .35); }
         #searchResults { border-radius: 16px; overflow: hidden; max-height: 50vh; overflow-y: auto; box-shadow: var(--shadow); }
 
         /* Account, install and offline, top right */
         #rightCol { top: 12px; right: 12px; z-index: 1003; display: flex; flex-direction: column; align-items: flex-end; gap: 8px; }
         #account summary { list-style: none; cursor: pointer; }
         #account summary::-webkit-details-marker { display: none; }
-        #account .card { position: absolute; right: 0; top: 52px; width: 220px; border: 0; border-radius: 16px; box-shadow: var(--shadow); }
-        #offlineBadge { background: var(--ink); color: var(--lime); }
+        #account .card { position: absolute; right: 0; top: 52px; width: 220px; border: 1px solid var(--slate-2); border-radius: 16px; box-shadow: var(--shadow); }
+        #offlineBadge { background: var(--pink); color: #fff; }
 
-        /* Tool rail, left: icon + label buttons; the active one turns ink with a lime icon */
-        #rail { left: 12px; top: 68px; background: #fff; border-radius: 18px; padding: 6px; box-shadow: var(--shadow);
-                display: flex; flex-direction: column; gap: 4px; }
-        .rail-btn { width: 58px; border: 0; background: none; border-radius: 13px; padding: 8px 0 6px; color: var(--ink);
+        /* Tool rail, left: icon + label buttons; the active one turns magenta */
+        #rail { left: 12px; top: 68px; background: var(--slate); border: 1px solid var(--slate-2); border-radius: 18px; padding: 6px;
+                box-shadow: var(--shadow); display: flex; flex-direction: column; gap: 4px; }
+        .rail-btn { width: 58px; border: 0; background: none; border-radius: 13px; padding: 8px 0 6px; color: var(--text);
                     display: flex; flex-direction: column; align-items: center; gap: 3px; font-size: 11px; font-weight: 500; }
-        .rail-btn:hover { background: #f1f1f1; }
-        .rail-btn.active { background: var(--ink); color: var(--lime); }
+        .rail-btn:hover { background: var(--slate-2); }
+        .rail-btn.active { background: var(--magenta); color: #fff; }
 
         /* Neighbourhood badge and toast, centred at the top */
-        #hoodBadge, #toast { left: 50%; transform: translateX(-50%); background: var(--ink); color: #fff; border-radius: 999px;
-                             box-shadow: var(--shadow); white-space: nowrap; }
-        #hoodBadge { top: 68px; padding: 7px 14px; font-size: 14px; font-weight: 600; }
-        #toast { top: 110px; padding: 8px 16px; font-size: 14px; white-space: normal; text-align: center; max-width: calc(100% - 24px); }
+        #hoodBadge, #toast { left: 50%; transform: translateX(-50%); border-radius: 999px; box-shadow: var(--shadow); white-space: nowrap; color: #fff; }
+        #hoodBadge { top: 68px; padding: 7px 14px; font-size: 14px; font-weight: 600; background: var(--slate-2); }
+        #toast { top: 110px; padding: 8px 16px; font-size: 14px; white-space: normal; text-align: center; max-width: calc(100% - 24px); background: var(--magenta); }
 
         /* Bottom sheets ("Near me" results, directions): full width on phones, a floating card on wide screens.
            Only one is shown at a time. */
-        .sheet { position: absolute; z-index: 1001; left: 0; right: 0; bottom: 0; background: #fff; border-radius: 24px 24px 0 0;
-                 box-shadow: 0 -4px 24px rgba(0, 0, 0, .16); display: flex; flex-direction: column; max-height: 60%;
-                 padding-bottom: env(safe-area-inset-bottom); }
-        .sheet-handle { width: 40px; height: 5px; border-radius: 3px; background: #ddd; margin: 8px auto 2px; }
+        .sheet { position: absolute; z-index: 1001; left: 0; right: 0; bottom: 0; background: var(--slate); border-top: 1px solid var(--slate-2);
+                 border-radius: 24px 24px 0 0; box-shadow: 0 -4px 24px rgba(0, 0, 0, .4); display: flex; flex-direction: column;
+                 max-height: 60%; padding-bottom: env(safe-area-inset-bottom); }
+        .sheet-handle { width: 40px; height: 5px; border-radius: 3px; background: var(--slate-2); margin: 8px auto 2px; }
         .sheet-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 16px 0; }
         .sheet-head h2 { font-size: 1.15rem; font-weight: 700; margin: 0; }
         .sheet .list-group { overflow-y: auto; min-height: 0; }
         .sheet .list-group-item { border-left: 0; border-right: 0; padding: .6rem 1rem; }
-        .close-btn { width: 32px; height: 32px; border-radius: 50%; border: 0; background: #f1f1f1; flex: none; }
+        .close-btn { width: 32px; height: 32px; border-radius: 50%; border: 0; background: var(--slate-2); color: var(--text); flex: none; }
 
-        /* Buttons, sliders, popups and legends in the same style */
+        /* Buttons, sliders, popups, map controls and legends in the same scheme */
         .btn { border-radius: 999px; }
-        .btn-primary { --bs-btn-bg: var(--ink); --bs-btn-border-color: var(--ink); --bs-btn-hover-bg: #333; --bs-btn-hover-border-color: #333;
-                       --bs-btn-active-bg: #000; --bs-btn-active-border-color: #000; }
-        .btn-success { --bs-btn-bg: var(--lime); --bs-btn-color: var(--ink); --bs-btn-border-color: var(--lime);
-                       --bs-btn-hover-bg: #b4e21f; --bs-btn-hover-color: var(--ink); --bs-btn-hover-border-color: #b4e21f; }
-        .form-range::-webkit-slider-thumb { background: var(--ink); }
-        .form-range::-moz-range-thumb { background: var(--ink); }
-        .form-range:focus::-webkit-slider-thumb { box-shadow: 0 0 0 .25rem rgba(198, 244, 50, .6); }
-        .leaflet-popup-content-wrapper { border-radius: 18px; box-shadow: var(--shadow); }
-        .leaflet-control-zoom { border: 0 !important; box-shadow: var(--shadow) !important; border-radius: 12px !important; overflow: hidden; }
-        .leaflet-bottom.leaflet-right .card { border: 0; border-radius: 14px; box-shadow: var(--shadow); }
+        .btn-primary, .btn-success { --bs-btn-bg: var(--magenta); --bs-btn-border-color: var(--magenta); --bs-btn-color: #fff;
+                       --bs-btn-hover-bg: var(--pink); --bs-btn-hover-border-color: var(--pink); --bs-btn-hover-color: #fff;
+                       --bs-btn-active-bg: var(--pink); --bs-btn-active-border-color: var(--pink); }
+        .btn-outline-secondary { --bs-btn-color: var(--text); --bs-btn-border-color: var(--slate-2);
+                                 --bs-btn-hover-bg: var(--slate-2); --bs-btn-hover-border-color: var(--slate-2); --bs-btn-hover-color: #fff; }
+        .form-range::-webkit-slider-runnable-track { background: var(--slate-2); }
+        .form-range::-moz-range-track { background: var(--slate-2); }
+        .form-range::-webkit-slider-thumb { background: var(--magenta); }
+        .form-range::-moz-range-thumb { background: var(--magenta); }
+        .form-range:focus::-webkit-slider-thumb { box-shadow: 0 0 0 .25rem rgba(242, 8, 138, .35); }
+        .leaflet-popup-content-wrapper, .leaflet-popup-tip { background: var(--slate); color: var(--text); box-shadow: var(--shadow); }
+        .leaflet-popup-content-wrapper { border-radius: 18px; border: 1px solid var(--slate-2); }
+        .leaflet-container a.leaflet-popup-close-button { color: var(--muted); }
+        .leaflet-control-zoom { border: 1px solid var(--slate-2) !important; box-shadow: var(--shadow) !important; border-radius: 12px !important; overflow: hidden; }
+        .leaflet-control-zoom a { background: var(--slate) !important; color: var(--text) !important; border-color: var(--slate-2) !important; }
+        .leaflet-control-attribution { background: rgba(42, 56, 67, .85) !important; color: var(--muted); }
+        .leaflet-control-attribution a { color: var(--text); }
+        .leaflet-control-scale-line { background: rgba(42, 56, 67, .8); color: var(--text); border-color: var(--muted); }
+        .leaflet-bottom.leaflet-right .card { border: 1px solid var(--slate-2); border-radius: 14px; box-shadow: var(--shadow); }
         .leaflet-top.leaflet-right { top: 64px; } /* zoom buttons below the account button */
 
         /* Phones: pinch to zoom instead of the +/- buttons; lists leave room above to see the map */
@@ -94,7 +112,7 @@
             #rightCol { top: 16px; right: 16px; }
             #hoodBadge { top: 18px; }
             #toast { top: 64px; }
-            .sheet { left: 96px; right: auto; bottom: 16px; width: 380px; border-radius: 24px; max-height: calc(100% - 96px); }
+            .sheet { left: 96px; right: auto; bottom: 16px; width: 380px; border: 1px solid var(--slate-2); border-radius: 24px; max-height: calc(100% - 96px); }
             .sheet .list-group { max-height: 40vh; }
             .sheet-handle { display: none; }
             .sheet-head { padding-top: 14px; }
@@ -103,6 +121,17 @@
 </head>
 <!-- data-user: the logged-in username (empty when logged out); app.js uses it to show Edit/Delete on your places -->
 <body data-user="{{ user.username }}">
+
+<!-- Recolours the OpenStreetMap tiles (used by .leaflet-tile-pane in the CSS). Per channel: out = light - k * luminance,
+     so OSM's light land becomes slate #2a3843, white roads a little darker, black labels light (#c9d4dd). -->
+<svg width="0" height="0" style="position: absolute" aria-hidden="true">
+    <filter id="slate" color-interpolation-filters="sRGB">
+        <feColorMatrix type="matrix" values="-0.1518 -0.5107 -0.0516 0 0.788
+                                             -0.1488 -0.5006 -0.0505 0 0.831
+                                             -0.1469 -0.4942 -0.0499 0 0.867
+                                              0 0 0 1 0"/>
+    </filter>
+</svg>
 
 <!-- The map and everything floating over it -->
 <div id="mapArea">

@@ -7,7 +7,8 @@
 // preferCanvas: draw markers on one <canvas> instead of an SVG element each, so hundreds of places stay smooth
 const map = L.map('map', {preferCanvas: true, zoomControl: false}).setView([53.345, -6.262], 13); // centre on Dublin, zoom 13
 L.control.zoom({position: 'topright'}).addTo(map); // top right, below the account button (hidden on phones: pinch)
-const INK = '#111', LIME = '#c6f432'; // the app's two accent colours (also in index.html's CSS)
+// The colour scheme (also in index.html's CSS): slate map/surfaces, lighter slate, magenta and pink accents, light text
+const SLATE = '#2a3843', SLATE_2 = '#4f6172', MAGENTA = '#f2088a', PINK = '#ff096c', LIGHT = '#e8eef3';
 
 // Rail buttons (index.html) have an icon and a label: switch them on/off and relabel without touching the icon
 function setRail(btn, active, label) {
@@ -74,7 +75,8 @@ installBtn.addEventListener('click', async () => {
 // ---------- places ----------
 
 // One colour per Place.Category (places/models.py). Circle markers need no icon images, so nothing extra to cache.
-const COLOURS = {cafe: '#8d5524', pub: '#198754', restaurant: '#dc3545', supermarket: '#fd7e14'};
+// One colour per Place.Category: bright enough for the dark map, and clear of the magenta/pink used for the UI
+const COLOURS = {cafe: '#f4b860', pub: '#3ecf8e', restaurant: '#4dabf7', supermarket: '#dee2e6'};
 const CATEGORY_NAMES = {cafe: 'Café', pub: 'Pub', restaurant: 'Restaurant', supermarket: 'Supermarket'};
 const USER = document.body.dataset.user; // logged-in username ('' when logged out), for Edit/Delete on your places
 const MIN_ZOOM = 14; // below this a view can hold thousands of imported OSM places, too many to draw
@@ -111,7 +113,7 @@ function popupHtml(f) {
 function placesLayer(size, onEach = () => {}) {
     return L.geoJSON(null, {
         pointToLayer: (f, latlng) => L.circleMarker(latlng, {
-            radius: size, weight: 2, color: '#fff', fillColor: COLOURS[f.properties.category], fillOpacity: 0.9,
+            radius: size, weight: 2, color: SLATE, fillColor: COLOURS[f.properties.category], fillOpacity: 0.95,
         }),
         onEachFeature: (f, layer) => {
             layer.bindPopup(popupHtml(f));
@@ -238,7 +240,7 @@ async function checkGeofence(latlng) {
     hood = feature;
     hoodOutline?.remove();
     hoodOutline = feature && L.geoJSON(feature, {
-        style: {color: INK, weight: 2, fill: false}, interactive: false,
+        style: {color: LIGHT, weight: 2, opacity: 0.8, fill: false}, interactive: false,
     }).addTo(map);
     hoodBadge.textContent = feature ? `📍 ${feature.properties.name}` : '📍 Outside County Dublin';
     hoodBadge.classList.remove('d-none');
@@ -249,12 +251,12 @@ function onPosition({coords}) {
     const latlng = L.latLng(coords.latitude, coords.longitude);
     if (!me) {
         // first fix: create the markers and fly there
-        accuracy = L.circle(latlng, {radius: coords.accuracy, color: '#666', weight: 1, fillOpacity: 0.1, interactive: false}).addTo(map);
+        accuracy = L.circle(latlng, {radius: coords.accuracy, color: PINK, weight: 1, fillOpacity: 0.1, interactive: false}).addTo(map);
         // dashed outline of the search range chosen with the slider. Not interactive (nor is the accuracy circle):
         // a canvas circle catches clicks anywhere inside it, even unfilled, hiding the places and areas below.
-        rangeCircle = L.circle(latlng, {radius: Number(radiusRange.value), color: INK, weight: 2, dashArray: '6 6', fill: false, interactive: false})
+        rangeCircle = L.circle(latlng, {radius: Number(radiusRange.value), color: LIGHT, weight: 2, dashArray: '6 6', fill: false, interactive: false})
             .addTo(map);
-        me = L.circleMarker(latlng, {radius: 9, color: INK, weight: 3, fillColor: LIME, fillOpacity: 1, pane: 'me',
+        me = L.circleMarker(latlng, {radius: 9, color: '#fff', weight: 3, fillColor: PINK, fillOpacity: 1, pane: 'me',
             interactive: false}).addTo(map); // the pane ignores the mouse, so a hover tooltip could never show
         map.flyToBounds(rangeCircle.getBounds());
     }
@@ -315,7 +317,7 @@ radiusRange.addEventListener('change', () => {
 // Densities are shown as whole numbers. Classes are quartiles of the non-zero densities, so the colours spread evenly
 // whatever the data; 0 gets its own class. With sparse data some quartiles coincide, and then there are fewer classes.
 const densityBtn = document.getElementById('densityBtn');
-const SHADES = ['#f2fbd0', '#d9f47a', '#b0dc28', '#6f9400']; // light to dark lime (the app's accent), one per class
+const SHADES = ['#6a5a7e', '#a0408a', '#d0168a', '#ff096c']; // slate-purple to hot pink: the busier, the pinker
 let densityLayer = null, legend = null;
 
 // Whole places per km². Anything above 0 counts as at least 1, so 0 always means "no places".
@@ -333,7 +335,7 @@ const shadesFor = breaks => SHADES.slice(SHADES.length - breaks.length - 1);
 
 function shade(density, breaks) {
     const v = perKm2(density);
-    return v === 0 ? '#f8f9fa' : shadesFor(breaks)[breaks.filter(b => v > b).length];
+    return v === 0 ? SLATE_2 : shadesFor(breaks)[breaks.filter(b => v > b).length];
 }
 
 function densityPopup(p) {
@@ -359,7 +361,7 @@ function densityLegend(breaks) {
     control.onAdd = () => {
         const div = L.DomUtil.create('div', 'card shadow-sm p-2 small');
         const labels = legendLabels(breaks);
-        const rows = [['#f8f9fa', '0'], ...shadesFor(breaks).map((c, i) => [c, labels[i]])];
+        const rows = [[SLATE_2, '0'], ...shadesFor(breaks).map((c, i) => [c, labels[i]])];
         // only numbers go into this HTML, so innerHTML is safe here
         div.innerHTML = '<strong>Places / km²</strong>' + rows.map(([c, label]) =>
             `<div><span style="display:inline-block;width:12px;height:12px;background:${c};border:1px solid #999"></span> ${label}</div>`
@@ -375,7 +377,7 @@ async function showDensity() {
     const data = await res.json();
     const breaks = quartileBreaks(data.features.map(f => f.properties.density));
     densityLayer = L.geoJSON(data, {
-        style: f => ({fillColor: shade(f.properties.density, breaks), fillOpacity: 0.5, color: '#666', weight: 1}),
+        style: f => ({fillColor: shade(f.properties.density, breaks), fillOpacity: 0.6, color: '#8696a4', weight: 0.8}),
         onEachFeature: (f, layer) => layer.bindPopup(densityPopup(f.properties)),
     }).addTo(map).bringToBack(); // same canvas as the markers, drawn underneath them so they stay clickable
     legend = densityLegend(breaks).addTo(map);
@@ -544,15 +546,15 @@ async function showRoute() {
 
     // The area searched for venues, dashed like the "Near me" range circle; redrawn when the slider changes
     routeCorridor.clearLayers().addLayer(L.geoJSON(corridor, {
-        style: {color: INK, weight: 1.5, dashArray: '4 6', fillColor: LIME, fillOpacity: 0.12}, interactive: false,
+        style: {color: MAGENTA, weight: 1.5, dashArray: '4 6', fillColor: MAGENTA, fillOpacity: 0.03}, interactive: false,
     }));
 
     const newRoute = !routeLine.getLayers().length;
     if (newRoute) {
-        // Dotted lime line on an ink casing. Not interactive, so places under it stay clickable.
+        // Dotted pink line on a dark casing. Not interactive, so places under it stay clickable.
         const line = style => L.geoJSON(route, {style, interactive: false});
-        routeLine.addLayer(line({color: INK, weight: 9, opacity: 0.85}))
-            .addLayer(line({color: LIME, weight: 5, dashArray: '1 9', lineCap: 'round'}));
+        routeLine.addLayer(line({color: '#141d24', weight: 9, opacity: 0.9}))
+            .addLayer(line({color: PINK, weight: 5, dashArray: '1 9', lineCap: 'round'}));
     }
     map.removeLayer(viewLayer); // only the venues along the route are shown, the rest come back on close
     const {distance_m, duration_s} = route.properties;
