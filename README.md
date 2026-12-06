@@ -1,6 +1,6 @@
 # Dublin Spots – Location-Based Services PWA (CA2)
 
-A location-based services app for finding food & drink venues (cafés, pubs, restaurants) in Dublin: a Leaflet map backed by Django, Django REST Framework and PostGIS, delivered as an installable Progressive Web App and deployed to the cloud with Docker.
+A location-based services app for finding food & drink in Dublin (cafés, pubs, restaurants and supermarkets): a Leaflet map backed by Django, Django REST Framework and PostGIS, delivered as an installable Progressive Web App and deployed to the cloud with Docker.
 
 CA2 reuses the CA1 project set-up (Docker stack, Django, login, security settings). The CA1 sample data and features were removed so CA2 starts from a clean base.
 
@@ -19,9 +19,10 @@ CA2 reuses the CA1 project set-up (Docker stack, Django, login, security setting
 
 - Full-screen Leaflet/OpenStreetMap map with zoom, pan and scale bar
 - **Near me (GPS)**: the browser's Geolocation API tracks the device live (position marker + accuracy circle) and PostGIS returns the places within a range you set with a slider (0.5–10 km, drawn as a dashed circle), closest first, with distances. The list refreshes automatically after you move 100 m
-- **Real venues from OpenStreetMap**: on start-up Django imports every named café, pub/bar and restaurant/fast-food place in County Dublin (about 4,300) from the Overpass API into PostGIS, so searches never wait on Overpass. A "Near me" search outside that area fetches it live, and the result is cached for 7 days. If Overpass is down, the app keeps working with what is already stored
+- **Real venues from OpenStreetMap**: on start-up Django imports every named café, pub/bar, restaurant/fast-food place and supermarket in County Dublin (about 4,700) from the Overpass API into PostGIS, so searches never wait on Overpass. A "Near me" search outside that area fetches it live, and the result is cached for 7 days. If Overpass is down, the app keeps working with what is already stored
 - 8 hand-written Dublin venues with descriptions, seeded so the app works before any import
 - **Geofencing**: while tracking, a badge shows which of Dublin's 300 neighbourhoods (electoral divisions) you are in and outlines it on the map. Crossing into another one shows "You entered …" plus a system notification (PostGIS `ST_Contains`)
+- **Search by name**: a search box suggests matching places as you type, closest to the map view first (PostGIS distance sort). Pick one to fly there and open its popup
 - **Density map (spatial analytics)**: the **Density** button colours all 300 neighbourhoods by places per km² (a choropleth with a legend, classes are quartiles). Click a neighbourhood for its place count, area and density. PostGIS computes all of it in one query
 - Places in view (zoom 14+) are loaded with a bounding-box query as you pan, drawn on a canvas so hundreds stay smooth
 - **Companion admin site**: add/edit places and browse neighbourhoods on a map widget at `/admin/`
@@ -77,10 +78,11 @@ Stop with `docker compose down`. Data is kept in the `db_data` volume, so it sur
 2. Click **Install app** in the top bar (or the install icon in the address bar) to install it as an app.
 3. Once the page has loaded once, it still opens without a connection; an **Offline** badge appears.
 4. Click **Near me** and allow location (and notification) access. A blue dot marks you, and a panel lists the places within the range set by the slider. Click one to open its popup on the map. The first search in a new area can take a few seconds while it is fetched from OpenStreetMap.
-5. Click **Density** to colour the neighbourhoods by places per km²; click again to hide it.
-6. The badge at the top shows your neighbourhood. Walk (or fake a move) into another one and you get a "You entered …" message and notification. Click **Stop** or × to stop tracking.
+5. The badge at the top shows your neighbourhood. Walk (or fake a move) into another one and you get a "You entered …" message and notification. Click **Stop** or × to stop tracking.
    To fake a location, use Chrome DevTools > More tools > Sensors > Location (e.g. Trinity College `53.3438, -6.2546`, then Phoenix Park `53.3559, -6.3298`, two different neighbourhoods).
-7. **Log in** (top right) with the test credentials. Staff can manage places in the admin.
+6. Type a name (e.g. "Brazen") in the search box at the top right and pick a result, or press Enter for the first one.
+7. Click **Density** to colour the neighbourhoods by places per km²; click again to hide it.
+8. **Log in** (top right) with the test credentials. Staff can manage places in the admin.
 
 ## REST API
 
@@ -88,6 +90,7 @@ Stop with `docker compose down`. Data is kept in the `db_data` volume, so it sur
 |---|---|
 | `GET /api/places/?in_bbox=minLng,minLat,maxLng,maxLat` | Places as a GeoJSON FeatureCollection, optionally only those in a bounding box |
 | `GET /api/places/<id>/` | One place (GeoJSON Feature) |
+| `GET /api/places/search/?q=&lat=&lng=` | Up to 10 places whose name contains `q` (at least 2 characters, case-insensitive), closest to `lat`/`lng` first, each with `distance_m` |
 | `GET /api/places/nearest/?lat=&lng=&radius=2000&limit=5` | Imports the circle from OpenStreetMap if not cached, then returns places within `radius` metres (max 50 000, `limit` max 50), closest first, each with `distance_m` |
 | `GET /api/neighbourhoods/` | All neighbourhoods (GeoJSON polygons) |
 | `GET /api/neighbourhoods/at/?lat=&lng=` | The neighbourhood containing the point, 404 outside County Dublin |
@@ -143,13 +146,13 @@ CA2/
 │   └── wsgi.py                     Entry point Gunicorn uses to run the app
 ├── places/                         The app: models, REST API, Overpass client, tests
 │   ├── models.py                   Place (point, geography), Neighbourhood (multipolygon), FetchedArea (Overpass cache)
-│   ├── views.py                    App shell view + DRF viewsets: places, nearest, neighbourhoods, geofence (at), density stats
+│   ├── views.py                    App shell view + DRF viewsets: places, nearest, search, neighbourhoods, geofence (at), density stats
 │   ├── serializers.py              GeoJSON serializers + validation of the lat/lng/radius/limit query parameters
 │   ├── urls.py                     DRF router for /api/..., the page at / and the service worker at /sw.js
 │   ├── overpass.py                 OpenStreetMap Overpass API client: imports places around the user, caches areas
 │   ├── admin.py                    Companion admin site: places and neighbourhoods on a map widget
 │   ├── apps.py                     Django app config
-│   ├── tests.py                    API, geofence, density stats, Overpass import (mocked) and neighbourhood loader tests
+│   ├── tests.py                    API, search, geofence, density stats, Overpass import (mocked) and neighbourhood loader tests
 │   ├── management/commands/
 │   │   ├── load_neighbourhoods.py  `manage.py load_neighbourhoods`: Dublin electoral divisions from OSM into PostGIS
 │   │   └── load_venues.py          `manage.py load_venues`: all County Dublin venues from OSM into PostGIS
@@ -157,13 +160,14 @@ CA2/
 │       ├── 0001_initial.py         Creates the Place table
 │       ├── 0002_seed_places.py     Data migration: hand-written Dublin places (8 venues are kept by 0004)
 │       ├── 0003_...osm_id.py       Neighbourhood + FetchedArea tables, Place.osm_id
-│       └── 0004_venues_only.py     Venues only: deletes museums/parks/landmarks, narrows the categories
+│       ├── 0004_venues_only.py     Venues only: deletes museums/parks/landmarks, narrows the categories
+│       └── 0005_supermarkets.py    Adds the supermarket category, clears the Overpass cache so areas are re-fetched
 ├── templates/
 │   ├── places/index.html           The single page: navbar, map, "Near me" panel, neighbourhood badge, toast
 │   ├── registration/login.html     Login form for Django's built-in auth views
 │   └── sw.js                       Service worker (offline caching), served at /sw.js so it controls the whole site
 ├── static/
-│   ├── app.js                      All front-end logic: Leaflet map, places, GPS tracking, geofence, density map, PWA install
+│   ├── app.js                      All front-end logic: Leaflet map, places, search, GPS tracking, geofence, density map, PWA install
 │   ├── manifest.json               PWA web app manifest (name, icons, colours, standalone display)
 │   └── icons/                      App icons, 192 and 512 px
 ├── nginx/default.conf              Reverse proxy: serves /static/, forwards everything else to Gunicorn, gzip, security headers

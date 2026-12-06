@@ -52,6 +52,11 @@ class PointQuerySerializer(serializers.Serializer):
     lng = serializers.FloatField(min_value=-180, max_value=180)
 
 
+class SearchQuerySerializer(PointQuerySerializer):
+    """?q=&lat=&lng= : name search, sorted by distance from lat/lng"""
+    q = serializers.CharField(min_length=2, max_length=100)
+
+
 class NearestQuerySerializer(PointQuerySerializer):
     """?lat=&lng=&radius=&limit="""
     radius = serializers.IntegerField(min_value=1, max_value=50_000, default=2000)  # metres

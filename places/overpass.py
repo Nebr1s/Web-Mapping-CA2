@@ -24,9 +24,10 @@ CACHE_DAYS = 7
 PAUSE_AFTER_FAILURE = 60  # seconds without Overpass calls once every server failed
 _paused_until = 0.0  # per Gunicorn worker, that's fine for a back-off
 
-# OSM tag -> Place.Category: food & drink venues only. Checked in order, first match wins.
+# OSM tag -> Place.Category: food & drink places only. Checked in order, first match wins.
 TAG_CATEGORIES = [
     ("amenity", {"cafe": "cafe", "pub": "pub", "bar": "pub", "restaurant": "restaurant", "fast_food": "restaurant"}),
+    ("shop", {"supermarket": "supermarket"}),
 ]
 
 

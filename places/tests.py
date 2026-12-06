@@ -81,6 +81,7 @@ class OverpassImportTests(TestCase):
         {"type": "node", "id": 1, "lat": 53.3440, "lon": -6.2550, "tags": {"amenity": "pub", "name": "Test Pub"}},
         # ways/relations come with a "center" instead of lat/lon
         {"type": "way", "id": 2, "center": {"lat": 53.3445, "lon": -6.2540}, "tags": {"amenity": "fast_food", "name": "Test Chipper"}},
+        {"type": "way", "id": 5, "center": {"lat": 53.3436, "lon": -6.2548}, "tags": {"shop": "supermarket", "name": "Test Supermarket"}},
         # not a venue (in case a server returns more than asked): ignored
         {"type": "way", "id": 4, "center": {"lat": 53.3439, "lon": -6.2545}, "tags": {"leisure": "park", "name": "Test Park"}},
         # an OSM copy of a seed place: skipped, the seed already has a description
@@ -98,6 +99,7 @@ class OverpassImportTests(TestCase):
         self.assertNotIn("Test Park", names)
         self.assertEqual(names.count("Kehoe's"), 1)
         self.assertEqual(Place.objects.get(osm_id="way/2").category, "restaurant")
+        self.assertEqual(Place.objects.get(osm_id="way/5").category, "supermarket")
 
     def test_area_is_cached(self):
         self.client.get(self.URL, self.AT_TRINITY)
@@ -229,3 +231,19 @@ class OverpassPostTests(TestCase):
         with mock.patch("urllib.request.urlopen", side_effect=responses) as urlopen:
             self.assertEqual(overpass.post("query", timeout=5), b'{"elements": []}')
         self.assertEqual(urlopen.call_count, 2)
+
+
+class SearchTests(TestCase):
+    URL = "/api/places/search/"
+
+    def test_name_match_closest_first(self):
+        Place.objects.create(name="Tesco Far", category="supermarket", location="POINT(-6.40 53.40)")
+        Place.objects.create(name="tesco near", category="supermarket", location="POINT(-6.26 53.345)")
+        res = self.client.get(self.URL, {"q": "TESCO", "lat": 53.3438, "lng": -6.2546})
+        self.assertEqual(res.status_code, 200)
+        names = [f["properties"]["name"] for f in res.json()["features"]]
+        self.assertEqual(names, ["tesco near", "Tesco Far"])
+
+    def test_bad_parameters_rejected(self):
+        self.assertEqual(self.client.get(self.URL, {"q": "t", "lat": 53.3, "lng": -6.2}).status_code, 400)  # too short
+        self.assertEqual(self.client.get(self.URL, {"q": "tesco"}).status_code, 400)  # no position

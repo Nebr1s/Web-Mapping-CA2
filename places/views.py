@@ -14,7 +14,7 @@ from rest_framework_gis.filters import InBBoxFilter
 from . import overpass
 from .models import Neighbourhood, Place
 from .serializers import (NearestQuerySerializer, NeighbourhoodSerializer, NeighbourhoodStatsSerializer,
-                          PlaceSerializer, PointQuerySerializer)
+                          PlaceSerializer, PointQuerySerializer, SearchQuerySerializer)
 
 
 class SimplifyPreserveTopology(GeoFunc):
@@ -37,8 +37,8 @@ def query_point(request, serializer_class):
 
 
 class PlaceViewSet(viewsets.ReadOnlyModelViewSet):
-    """GET /api/places/ (GeoJSON; ?in_bbox=minLng,minLat,maxLng,maxLat for the map view),
-    /api/places/<id>/ and /api/places/nearest/?lat=&lng=&radius=&limit="""
+    """GET /api/places/ (GeoJSON; ?in_bbox=minLng,minLat,maxLng,maxLat for the map view), /api/places/<id>/,
+    /api/places/nearest/?lat=&lng=&radius=&limit= and /api/places/search/?q=&lat=&lng="""
     queryset = Place.objects.all()
     serializer_class = PlaceSerializer
     filter_backends = [InBBoxFilter]
@@ -56,6 +56,18 @@ class PlaceViewSet(viewsets.ReadOnlyModelViewSet):
             Place.objects.filter(location__dwithin=(here, D(m=p["radius"])))
             .annotate(distance=Distance("location", here))
             .order_by("distance")[: p["limit"]]
+        )
+        return Response(self.get_serializer(places, many=True).data)
+
+    @action(detail=False)
+    def search(self, request):
+        """Places whose name contains `q` (case-insensitive), closest to lat/lng (the map centre) first, max 10.
+        Searches the database only, no Overpass import."""
+        p, here = query_point(request, SearchQuerySerializer)
+        places = (
+            Place.objects.filter(name__icontains=p["q"])
+            .annotate(distance=Distance("location", here))
+            .order_by("distance")[:10]
         )
         return Response(self.get_serializer(places, many=True).data)
 

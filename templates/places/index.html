@@ -21,6 +21,11 @@
         #hoodBadge, #toast { position: absolute; left: 50%; transform: translateX(-50%); z-index: 1000; }
         #hoodBadge { top: 66px; }
         #toast { top: 100px; max-width: calc(100% - 20px); }
+        /* Place search, top right of the map (the zoom buttons are top left) */
+        #searchBox { position: absolute; top: 66px; right: 10px; z-index: 1001; width: min(300px, calc(100% - 70px)); }
+        #searchResults { max-height: 50vh; overflow-y: auto; }
+        /* Phones: the search box takes the top row, so the badge and toast move below it */
+        @media (max-width: 576px) { #hoodBadge { top: 112px; } #toast { top: 146px; } }
     </style>
 </head>
 <body>
@@ -50,6 +55,13 @@
 <!-- Geofence: filled by app.js. role=status/alert so screen readers announce changes. -->
 <span id="hoodBadge" class="badge text-bg-dark fs-6 shadow d-none" role="status"></span>
 <div id="toast" class="alert alert-primary shadow py-2 px-3 d-none" role="alert"></div>
+
+<!-- Place search: app.js fills the result list as you type (closest to the map centre first) -->
+<form id="searchBox" role="search">
+    <input id="searchInput" type="search" class="form-control shadow" placeholder="Search places…"
+           aria-label="Search places by name" aria-controls="searchResults" autocomplete="off">
+    <div id="searchResults" class="list-group shadow mt-1 small d-none" aria-live="polite"></div>
+</form>
 
 <!-- Nearest places, filled by app.js. aria-live so screen readers announce new results. -->
 <section id="nearPanel" class="card shadow d-none" aria-live="polite">

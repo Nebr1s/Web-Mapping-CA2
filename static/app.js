@@ -12,8 +12,12 @@ L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
     attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
 }).addTo(map);
 L.control.scale().addTo(map);
-// Own pane for the user's position, above the place markers (overlayPane is z-index 400), so the dot is never hidden
-map.createPane('me').style.zIndex = 450;
+// Own pane for the user's position, above the place markers (overlayPane is z-index 400), so the dot is never hidden.
+// With preferCanvas the pane gets its own full-map canvas, which would swallow every click meant for the markers and
+// neighbourhoods underneath, so the pane ignores the mouse.
+const mePane = map.createPane('me');
+mePane.style.zIndex = 450;
+mePane.style.pointerEvents = 'none';
 
 // ---------- PWA ----------
 
@@ -59,7 +63,7 @@ installBtn.addEventListener('click', async () => {
 // ---------- places ----------
 
 // One colour per Place.Category (places/models.py). Circle markers need no icon images, so nothing extra to cache.
-const COLOURS = {cafe: '#8d5524', pub: '#198754', restaurant: '#dc3545'};
+const COLOURS = {cafe: '#8d5524', pub: '#198754', restaurant: '#dc3545', supermarket: '#fd7e14'};
 const MIN_ZOOM = 14; // below this a view can hold thousands of imported OSM places, too many to draw
 
 function popupHtml(f) {
@@ -200,12 +204,13 @@ function onPosition({coords}) {
     const latlng = L.latLng(coords.latitude, coords.longitude);
     if (!me) {
         // first fix: create the markers and fly there
-        accuracy = L.circle(latlng, {radius: coords.accuracy, weight: 1, fillOpacity: 0.1}).addTo(map);
-        // dashed outline of the search range chosen with the slider
-        rangeCircle = L.circle(latlng, {radius: Number(radiusRange.value), weight: 2, dashArray: '6 6', fill: false})
+        accuracy = L.circle(latlng, {radius: coords.accuracy, weight: 1, fillOpacity: 0.1, interactive: false}).addTo(map);
+        // dashed outline of the search range chosen with the slider. Not interactive (nor is the accuracy circle):
+        // a canvas circle catches clicks anywhere inside it, even unfilled, hiding the places and areas below.
+        rangeCircle = L.circle(latlng, {radius: Number(radiusRange.value), weight: 2, dashArray: '6 6', fill: false, interactive: false})
             .addTo(map);
-        me = L.circleMarker(latlng, {radius: 8, color: '#fff', weight: 3, fillColor: '#0d6efd', fillOpacity: 1, pane: 'me'})
-            .bindTooltip('You are here').addTo(map);
+        me = L.circleMarker(latlng, {radius: 8, color: '#fff', weight: 3, fillColor: '#0d6efd', fillOpacity: 1, pane: 'me',
+            interactive: false}).addTo(map); // the pane ignores the mouse, so a hover tooltip could never show
         map.flyToBounds(rangeCircle.getBounds());
     }
     me.setLatLng(latlng);
@@ -351,3 +356,63 @@ densityBtn.addEventListener('click', () => {
         showToast('Could not load the density map.');
     });
 });
+
+// ---------- Search places by name ----------
+
+// Type at least 2 letters: /api/places/search/ returns up to 10 name matches, closest to the map centre first.
+// Picking one flies there and opens its popup. Enter picks the first match, Escape closes the list.
+const searchBox = document.getElementById('searchBox');
+const searchInput = document.getElementById('searchInput');
+const searchResults = document.getElementById('searchResults');
+let searchRequest = null, searchTimer = null;
+
+function closeSearch() {
+    searchResults.classList.add('d-none');
+    searchResults.replaceChildren();
+}
+
+function goToPlace(f) {
+    const [lng, lat] = f.geometry.coordinates;
+    closeSearch();
+    searchInput.blur(); // hides the keyboard on phones
+    map.flyTo([lat, lng], Math.max(map.getZoom(), 17));
+    L.popup().setLatLng([lat, lng]).setContent(popupHtml(f)).openOn(map);
+}
+
+async function search(q) {
+    searchRequest?.abort(); // a newer keystroke replaces a request still in flight
+    searchRequest = new AbortController();
+    const {lat, lng} = map.getCenter();
+    const params = new URLSearchParams({q, lat: lat.toFixed(5), lng: lng.toFixed(5)});
+    const res = await fetch(`/api/places/search/?${params}`, {signal: searchRequest.signal});
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const {features} = await res.json();
+    searchResults.replaceChildren(...features.map(f => {
+        const item = document.createElement('button');
+        item.type = 'button';
+        item.className = 'list-group-item list-group-item-action d-flex justify-content-between';
+        item.append(f.properties.name, Object.assign(document.createElement('span'), {
+            className: 'text-muted ms-2 text-nowrap', textContent: formatDistance(f.properties.distance_m),
+        }));
+        item.addEventListener('click', () => goToPlace(f));
+        return item;
+    }));
+    if (!features.length) {
+        searchResults.append(Object.assign(document.createElement('div'), {className: 'list-group-item text-muted', textContent: 'No places found'}));
+    }
+    searchResults.classList.remove('d-none');
+}
+
+// Wait until typing pauses for 250 ms, so a word is one request instead of one per letter
+searchInput.addEventListener('input', () => {
+    clearTimeout(searchTimer);
+    const q = searchInput.value.trim();
+    if (q.length < 2) return closeSearch();
+    searchTimer = setTimeout(() => search(q).catch(err => err.name !== 'AbortError' && console.warn('Search failed:', err)), 250);
+});
+searchBox.addEventListener('submit', e => {
+    e.preventDefault(); // Enter: go to the first match instead of reloading the page
+    searchResults.querySelector('button')?.click();
+});
+searchInput.addEventListener('keydown', e => { if (e.key === 'Escape') closeSearch(); });
+map.on('click', closeSearch);
