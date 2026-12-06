@@ -12,6 +12,9 @@ L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
     attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
 }).addTo(map);
 L.control.scale().addTo(map);
+// The map area resizes when the navbar wraps or unwraps on a phone (e.g. "Install app" appears, "Near me" becomes
+// "Stop"). Leaflet only measures its container on load, so tell it to re-measure, or it leaves grey gaps.
+new ResizeObserver(() => map.invalidateSize()).observe(document.getElementById('map'));
 // Own pane for the user's position, above the place markers (overlayPane is z-index 400), so the dot is never hidden.
 // With preferCanvas the pane gets its own full-map canvas, which would swallow every click meant for the markers and
 // neighbourhoods underneath, so the pane ignores the mouse.

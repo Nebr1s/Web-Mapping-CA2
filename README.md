@@ -2,6 +2,8 @@
 
 A location-based services app for finding food & drink in Dublin (cafés, pubs, restaurants and supermarkets): a Leaflet map backed by Django, Django REST Framework and PostGIS, delivered as an installable Progressive Web App and deployed to the cloud with Docker.
 
+**Live app:** https://dublinspots-ca2.swedencentral.cloudapp.azure.com (Azure VM, Sweden Central)
+
 CA2 reuses the CA1 project set-up (Docker stack, Django, login, security settings). The CA1 sample data and features were removed so CA2 starts from a clean base.
 
 ## CA2 plan
@@ -11,7 +13,7 @@ CA2 reuses the CA1 project set-up (Docker stack, Django, login, security setting
 3. [x] Geofencing: tell the user which neighbourhood they are in, notify on entering a new one (PostGIS `ST_Contains`)
 4. [x] External data: OpenStreetMap Overpass API points of interest, proxied and cached by Django
 5. [x] Spatial analytics: neighbourhood choropleth (place count / density per km²)
-6. [ ] Cloud deployment of the Docker stack with HTTPS (needed for service workers and GPS)
+6. [x] Cloud deployment of the Docker stack with HTTPS (needed for service workers and GPS)
 7. [ ] Optional: Cordova Android build (APK) pointing at the cloud API
 8. [ ] Tests, README, screenshots, demo script
 
@@ -95,6 +97,14 @@ The same Docker stack runs on an Ubuntu virtual machine on Microsoft Azure (free
    - **Review + create > Create**.
 3. Open the new VM. Next to **DNS name** click **Not configured**, enter a label such as `dublinspots`, and **Save**.
    The app's address is then `dublinspots.<region>.cloudapp.azure.com` (shown on the VM's overview page).
+   If the portal won't save it, use Cloud Shell (`>_` in the top bar, Bash). Select the student subscription first,
+   because Cloud Shell may default to another one:
+   ```bash
+   az account set --subscription "Azure for Students"
+   az network public-ip list -o table          # name and resource group of the VM's IP
+   az network public-ip update -g <group> -n <ip-name> --dns-name dublinspots --query dnsSettings.fqdn -o tsv
+   ```
+   Student subscriptions only allow some regions (an error says "disallowed by Azure"). Sweden Central works.
 
 ### 2. Install and start (over SSH)
 
