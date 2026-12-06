@@ -1,0 +1,50 @@
+# Cloud overrides, layered on top of docker-compose.yml. On the server, .env sets
+#   COMPOSE_FILE=docker-compose.yml:docker-compose.prod.yml
+# so a plain `docker compose up -d` uses both files. Locally this file is not used.
+# Differences from local: Nginx serves HTTPS on 80/443 (the only public ports), a certbot container renews the
+# Let's Encrypt certificate, Django marks its cookies Secure, and pgAdmin is only reachable through an SSH tunnel.
+# restart: unless-stopped on every service = start again after a server reboot.
+services:
+  db:
+    restart: unless-stopped
+
+  pgadmin:
+    restart: unless-stopped
+    # Bound to the server's loopback only: open it with `ssh -L 5051:localhost:5051 user@server`, then localhost:5051
+    ports: !override
+      - "127.0.0.1:5051:80"
+
+  web:
+    restart: unless-stopped
+    environment:
+      HTTPS: "True"  # Secure session/CSRF cookies (config/settings.py)
+
+  nginx:
+    ports: !override
+      - "80:80"
+      - "443:443"
+    environment:
+      DOMAIN: ${DOMAIN}  # filled into prod.conf.template
+    volumes: !override
+      - ./nginx/prod.conf.template:/etc/nginx/templates/default.conf.template:ro
+      - ./nginx/app.conf:/etc/nginx/app.conf:ro
+      - static_data:/static:ro
+      - certs:/etc/letsencrypt:ro
+      - acme:/var/www/certbot:ro
+    # Reload every 6 hours so a renewed certificate is picked up, then start Nginx the image's normal way
+    command: /bin/sh -c "while :; do sleep 6h; nginx -s reload; done & exec /docker-entrypoint.sh nginx -g 'daemon off;'"
+    restart: unless-stopped
+
+  # Let's Encrypt certificate renewal: tries twice a day, renews when under 30 days are left (HTTP check on port 80,
+  # answered by Nginx from the shared acme volume). The first certificate is created by hand, see README.
+  certbot:
+    image: certbot/certbot:latest
+    volumes:
+      - certs:/etc/letsencrypt
+      - acme:/var/www/certbot
+    entrypoint: /bin/sh -c "trap exit TERM; while :; do certbot renew --webroot -w /var/www/certbot --quiet; sleep 12h & wait $${!}; done"
+    restart: unless-stopped
+
+volumes:
+  certs:
+  acme:

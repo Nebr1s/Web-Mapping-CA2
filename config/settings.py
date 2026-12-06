@@ -88,6 +88,11 @@ LOGOUT_REDIRECT_URL = "/"
 
 # Security headers / cookies (HTTPONLY = JavaScript cannot read the session cookie)
 SESSION_COOKIE_HTTPONLY = True
+# Nginx always sets X-Forwarded-Proto (overwriting any value from the client), so Django can trust it to know the
+# browser used HTTPS. Needed for the CSRF origin check on the HTTPS cloud site (e.g. the login form).
+SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
+# In the cloud (HTTPS=True from docker-compose.prod.yml) cookies are only ever sent over HTTPS
+SESSION_COOKIE_SECURE = CSRF_COOKIE_SECURE = os.environ.get("HTTPS") == "True"
 SECURE_CONTENT_TYPE_NOSNIFF = True
 X_FRAME_OPTIONS = "DENY"
 

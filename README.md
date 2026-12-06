@@ -72,6 +72,79 @@ docker compose exec web python manage.py test
 
 Stop with `docker compose down`. Data is kept in the `db_data` volume, so it survives restarts. Use `docker compose down -v` to wipe it.
 
+## Cloud deployment (Azure VM, HTTPS)
+
+The same Docker stack runs on an Ubuntu virtual machine on Microsoft Azure (free with Azure for Students).
+`docker-compose.prod.yml` is layered on top of `docker-compose.yml` and changes only what the cloud needs:
+
+- Nginx serves **HTTPS** on 443 and redirects port 80 to it (`nginx/prod.conf.template`). Browsers only allow GPS,
+  service workers and installing the PWA over HTTPS. 80 and 443 are the only public ports.
+- A `certbot` container renews the free Let's Encrypt certificate automatically. Nginx reloads every 6 h to pick it up.
+- Django marks its cookies Secure. pgAdmin is bound to the server's localhost (use an SSH tunnel, see below).
+- Every service restarts by itself after a reboot.
+
+### 1. Create the server (Azure portal)
+
+1. Activate Azure for Students at https://azure.microsoft.com/free/students with your TU Dublin account.
+2. In https://portal.azure.com: **Create a resource > Virtual machine**:
+   - Resource group: new, `dublin-spots`. Name: `dublin-spots`. Region: any allowed one in Europe (e.g. North Europe).
+   - Image: **Ubuntu Server 24.04 LTS - x64**. Size: **Standard_B2s** (2 vCPU, 4 GB RAM; 1 GB sizes are too small
+     for PostGIS + GDAL).
+   - Authentication: **SSH public key**, username `azureuser`, generate a new key pair (download the `.pem` file when asked).
+   - Inbound ports: **SSH (22), HTTP (80), HTTPS (443)**.
+   - **Review + create > Create**.
+3. Open the new VM. Next to **DNS name** click **Not configured**, enter a label such as `dublinspots`, and **Save**.
+   The app's address is then `dublinspots.<region>.cloudapp.azure.com` (shown on the VM's overview page).
+
+### 2. Install and start (over SSH)
+
+```bash
+# from your computer (Windows: move the .pem into C:\Users\<you>\.ssh first)
+ssh -i ~/.ssh/dublin-spots_key.pem azureuser@<your-domain>
+
+# on the server: Docker, then log out and in again so the docker group applies
+curl -fsSL https://get.docker.com | sudo sh
+sudo usermod -aG docker $USER && exit
+
+ssh -i ~/.ssh/dublin-spots_key.pem azureuser@<your-domain>
+git clone https://github.com/Nebr1s/Web-Mapping-CA2.git && cd Web-Mapping-CA2
+cp .env.example .env
+python3 -c "import secrets; print(secrets.token_urlsafe(50))"   # use as DJANGO_SECRET_KEY
+nano .env   # new passwords + secret key, DJANGO_ALLOWED_HOSTS=<your-domain>,
+            # and un-comment COMPOSE_FILE=... and DOMAIN=<your-domain>
+
+# first certificate (once): certbot answers Let's Encrypt's check on port 80 itself
+docker compose run --rm -p 80:80 --entrypoint certbot certbot certonly --standalone \
+    -d <your-domain> -m <your-email> --agree-tos --no-eff-email
+
+docker compose up -d --build
+docker compose logs -f web    # wait for "Loaded ... venues" (Ctrl+C to stop watching)
+```
+
+Open `https://<your-domain>`. To deploy a new version: `git pull && docker compose up -d --build`.
+
+pgAdmin: `ssh -i ~/.ssh/dublin-spots_key.pem -L 5051:localhost:5051 azureuser@<your-domain>`, then open
+http://localhost:5051 on your computer.
+
+### If Overpass is down when the server first starts
+
+The neighbourhoods and venues come from Overpass on first start. If it fails (`docker compose logs web` shows
+`CommandError`), either run `docker compose exec web python manage.py load_neighbourhoods` / `load_venues` again
+later, or copy the data from your local stack:
+
+```bash
+# on your computer, in the project folder (local stack running)
+docker compose exec -T db sh -c 'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" --data-only -t places_place -t places_neighbourhood -t places_fetchedarea' > places.sql
+scp -i ~/.ssh/dublin-spots_key.pem places.sql azureuser@<your-domain>:Web-Mapping-CA2/
+
+# on the server
+docker compose exec -T db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "TRUNCATE places_place, places_neighbourhood, places_fetchedarea"'
+docker compose exec -T db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < places.sql
+```
+
+**Cost:** a B2s VM uses about $1 of student credit per day. Stop it in the portal when it isn't needed (a stopped VM
+is not charged for compute; the data and DNS name are kept).
+
 ## User guide
 
 1. Open http://localhost:8080 in Chrome or Edge.
@@ -170,9 +243,13 @@ CA2/
 │   ├── app.js                      All front-end logic: Leaflet map, places, search, GPS tracking, geofence, density map, PWA install
 │   ├── manifest.json               PWA web app manifest (name, icons, colours, standalone display)
 │   └── icons/                      App icons, 192 and 512 px
-├── nginx/default.conf              Reverse proxy: serves /static/, forwards everything else to Gunicorn, gzip, security headers
+├── nginx/
+│   ├── app.conf                    Shared proxy rules: serves /static/, forwards the rest to Gunicorn, gzip, security headers
+│   ├── default.conf                Local server (HTTP on :8080), includes app.conf
+│   └── prod.conf.template          Cloud server: HTTPS on 443, port 80 redirects (and answers certbot), includes app.conf
 ├── Dockerfile                      Image for the Django service (Python 3.12 + GDAL/GEOS/PROJ, non-root user)
 ├── docker-compose.yml              The stack: PostGIS, pgAdmin, Django/Gunicorn, Nginx, and the start-up sequence
+├── docker-compose.prod.yml         Cloud overrides: HTTPS ports, certbot renewal, Secure cookies, restart policies
 ├── requirements.txt                Python dependencies
 ├── manage.py                       Django command-line tool
 ├── .env.example                    Template for .env (passwords, secret key, hosts); .env itself is git-ignored
@@ -186,10 +263,11 @@ CA2/
 - `DEBUG=False` by default, `ALLOWED_HOSTS` is set from the environment, and Gunicorn serves the app instead of the dev server.
 - The container runs as a non-root user. The database port is not exposed to the host.
 - CSRF protection on all writes, HTTP-only session cookies, `X-Frame-Options: DENY`, `nosniff`, and the Nginx version is hidden.
+- In the cloud: HTTPS only (Let's Encrypt, TLS 1.2/1.3), Secure cookies, and only ports 80/443 public (pgAdmin via SSH tunnel).
 
 ## Known issues / limitations
 
-- HTTP only (no TLS). That is fine for local deployment, but a real deployment would add HTTPS in Nginx and set `SESSION_COOKIE_SECURE` / `CSRF_COOKIE_SECURE`.
+- The local stack is HTTP only (Chrome treats `localhost` as secure, so GPS and the service worker still work). The cloud deployment uses HTTPS.
 - No user sign-up page. Users are created in the Django admin.
 - The public Overpass servers are often overloaded (HTTP 429/502/504, timeouts, or mirrors whose database is down). Dublin is preloaded so this only affects live imports outside the county, which then show the places already stored. If the start-up load fails, run `load_venues` again later.
 - The density map counts the venues mapped in OpenStreetMap, so it reflects how well an area is mapped as well as how many venues it has.
