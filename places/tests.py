@@ -274,6 +274,11 @@ class RouteTests(TestCase):
         along = [f["properties"]["along_m"] for f in places]
         self.assertEqual(along, sorted(along))
         self.assertTrue(all(f["properties"]["distance_m"] <= 50 for f in places))
+        # the dashed corridor drawn on the map: the line buffered by 50 m, so it contains every place found
+        from django.contrib.gis.geos import GEOSGeometry
+        corridor = GEOSGeometry(json.dumps(data["corridor"]), srid=4326)
+        self.assertEqual(corridor.geom_type, "Polygon")
+        self.assertTrue(all(corridor.contains(GEOSGeometry(json.dumps(f["geometry"]))) for f in places))
 
     def test_route_is_cached(self):
         self.client.get(self.URL, {**self.TRIP, "buffer": 50})

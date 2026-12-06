@@ -103,12 +103,17 @@ class PlaceViewSet(viewsets.ReadOnlyModelViewSet):
             )
             .order_by("along")[:100]
         )
+        # The search corridor, drawn dashed on the map: the line buffered by `buffer` metres. Buffered in Irish
+        # Transverse Mercator (EPSG:2157, units = metres), then back to lat/lng for Leaflet.
+        corridor = line.transform(2157, clone=True).buffer(p["buffer"], quadsegs=4)
+        corridor.transform(4326)
         return Response({
             "route": {
                 "type": "Feature",
                 "geometry": json.loads(line.geojson),
                 "properties": {"distance_m": round(length), "duration_s": round(duration)},
             },
+            "corridor": json.loads(corridor.geojson),
             "places": RoutePlaceSerializer(places, many=True, context={"route_length": length}).data,
         })
 

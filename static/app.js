@@ -440,6 +440,7 @@ const bufferRange = document.getElementById('bufferRange');
 const bufferLabel = document.getElementById('bufferLabel');
 let routeStart = null; // {name, latlng} from "Start here"; null = start at your location
 let trip = null; // {from, to, fromName, toName} of the route on the map, null when there is none
+const routeCorridor = L.layerGroup().addTo(map); // dashed outline of the slider's distance, under the line
 const routeLine = L.layerGroup().addTo(map);
 const alongMarkers = {}; // place id -> marker, so the list can open a place's popup
 const alongLayer = placesLayer(8, (f, layer) => { alongMarkers[f.id] = layer; });
@@ -484,6 +485,7 @@ async function directionsTo(f) {
     if (from.distanceTo(to) < 20) return showToast('You are already there. Pick a different destination.');
     trip = {from, to, fromName, toName: f.properties.name};
     routeLine.clearLayers(); // a new trip: draw its line once it arrives
+    routeCorridor.clearLayers();
     routeList.replaceChildren();
     routeSummary.textContent = '';
     showRoute().catch(err => routeMessage(err.message));
@@ -501,8 +503,13 @@ async function showRoute() {
     });
     const res = await fetch(`/api/places/route/?${params}`);
     if (!res.ok) throw new Error(res.status === 503 ? (await res.json()).detail : 'Could not get a route. Check your connection.');
-    const {route, places} = await res.json();
+    const {route, corridor, places} = await res.json();
     if (trip !== t) return; // closed or replaced while loading
+
+    // The area searched for venues, dashed like the "Near me" range circle; redrawn when the slider changes
+    routeCorridor.clearLayers().addLayer(L.geoJSON(corridor, {
+        style: {color: '#d63384', weight: 2, dashArray: '6 6', fillOpacity: 0.06}, interactive: false,
+    }));
 
     const newRoute = !routeLine.getLayers().length;
     if (newRoute) {
@@ -542,6 +549,7 @@ async function showRoute() {
 function closeRoute() {
     trip = routeStart = null;
     routeLine.clearLayers();
+    routeCorridor.clearLayers();
     alongLayer.clearLayers();
     routeList.replaceChildren();
     routeSummary.textContent = '';
