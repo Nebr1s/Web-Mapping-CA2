@@ -14,10 +14,12 @@
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css">
     <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
     <style>
-        /* Colour scheme: slate map and surfaces, lighter slate for lines and hover, magenta/pink accents.
-           Bootstrap runs in dark mode (data-bs-theme on <html>) with its colours set to this palette. */
+        /* Colour scheme: the map is slate (#2a3843). Controls (search bar, buttons) are pink (--ui, #ff096c); a control
+           being pressed or hovered turns magenta (--ui-press, #f2088a), and one that is switched on turns lighter slate
+           (--ui-on, #4f6172). Panels stay slate. Bootstrap runs in dark mode (data-bs-theme on <html>) with these colours. */
         :root, [data-bs-theme=dark] {
             --slate: #2a3843; --slate-2: #4f6172; --magenta: #f2088a; --pink: #ff096c; --text: #e8eef3; --muted: #a9b6c2;
+            --ui: var(--pink); --ui-press: var(--magenta); --ui-on: var(--slate-2);
             --shadow: 0 4px 18px rgba(0, 0, 0, .35);
             --bs-body-bg: var(--slate); --bs-body-color: var(--text); --bs-secondary-color: var(--muted);
             --bs-border-color: var(--slate-2); --bs-tertiary-bg: #34434f; --bs-emphasis-color: #fff;
@@ -32,17 +34,20 @@
 
         /* Floating controls: z-index above Leaflet's panes and controls */
         .float { position: absolute; z-index: 1000; }
-        .round-btn { width: 44px; height: 44px; border-radius: 50%; border: 1px solid var(--slate-2); background: var(--slate);
-                     color: var(--text); box-shadow: var(--shadow); display: grid; place-items: center; text-decoration: none; }
+        .round-btn { width: 44px; height: 44px; border-radius: 50%; border: 0; background: var(--ui);
+                     color: #fff; box-shadow: var(--shadow); display: grid; place-items: center; text-decoration: none; }
+        .round-btn:hover, .round-btn:active { background: var(--ui-press); }
+        #account[open] .round-btn { background: var(--ui-on); } /* menu open = switched on */
         .round-btn svg, .rail-btn svg { width: 22px; height: 22px; }
 
         /* Search pill, top */
         #searchBox { top: 12px; left: 12px; right: 68px; z-index: 1002; }
-        #searchBox .search-icon { position: absolute; left: 15px; top: 12px; width: 20px; height: 20px; color: var(--muted); pointer-events: none; }
-        #searchInput { border-radius: 999px; border: 1px solid var(--slate-2); background: var(--slate); color: var(--text);
+        #searchBox .search-icon { position: absolute; left: 15px; top: 12px; width: 20px; height: 20px; color: #fff; pointer-events: none; }
+        #searchInput { border-radius: 999px; border: 0; background: var(--ui); color: #fff;
                        height: 44px; padding-left: 44px; box-shadow: var(--shadow); }
-        #searchInput::placeholder { color: var(--muted); }
-        #searchInput:focus { border-color: var(--magenta); box-shadow: 0 0 0 .2rem rgba(242, 8, 138, .35); }
+        #searchInput::placeholder { color: rgba(255, 255, 255, .85); }
+        #searchInput:hover { background: var(--ui-press); }
+        #searchInput:focus { background: var(--ui-on); color: #fff; box-shadow: 0 0 0 .2rem rgba(255, 9, 108, .5); } /* typing = on */
         #searchResults { border-radius: 16px; overflow: hidden; max-height: 50vh; overflow-y: auto; box-shadow: var(--shadow); }
 
         /* Account, install and offline, top right */
@@ -52,18 +57,18 @@
         #account .card { position: absolute; right: 0; top: 52px; width: 220px; border: 1px solid var(--slate-2); border-radius: 16px; box-shadow: var(--shadow); }
         #offlineBadge { background: var(--pink); color: #fff; }
 
-        /* Tool rail, left: icon + label buttons; the active one turns magenta */
-        #rail { left: 12px; top: 68px; background: var(--slate); border: 1px solid var(--slate-2); border-radius: 18px; padding: 6px;
+        /* Tool rail, left: pink, icon + label buttons; pressed = magenta, switched on (Near me tracking, Density shown) = slate */
+        #rail { left: 12px; top: 68px; background: var(--ui); border-radius: 18px; padding: 6px;
                 box-shadow: var(--shadow); display: flex; flex-direction: column; gap: 4px; }
-        .rail-btn { width: 58px; border: 0; background: none; border-radius: 13px; padding: 8px 0 6px; color: var(--text);
+        .rail-btn { width: 58px; border: 0; background: none; border-radius: 13px; padding: 8px 0 6px; color: #fff;
                     display: flex; flex-direction: column; align-items: center; gap: 3px; font-size: 11px; font-weight: 500; }
-        .rail-btn:hover { background: var(--slate-2); }
-        .rail-btn.active { background: var(--magenta); color: #fff; }
+        .rail-btn:hover, .rail-btn:active { background: var(--ui-press); }
+        .rail-btn.active { background: var(--ui-on); color: #fff; }
 
         /* Neighbourhood badge and toast, centred at the top */
         #hoodBadge, #toast { left: 50%; transform: translateX(-50%); border-radius: 999px; box-shadow: var(--shadow); white-space: nowrap; color: #fff; }
         #hoodBadge { top: 68px; padding: 7px 14px; font-size: 14px; font-weight: 600; background: var(--slate-2); }
-        #toast { top: 110px; padding: 8px 16px; font-size: 14px; white-space: normal; text-align: center; max-width: calc(100% - 24px); background: var(--magenta); }
+        #toast { top: 110px; padding: 8px 16px; font-size: 14px; white-space: normal; text-align: center; max-width: calc(100% - 24px); background: var(--slate-2); }
 
         /* Bottom sheets ("Near me" results, directions): full width on phones, a floating card on wide screens.
            Only one is shown at a time. */
@@ -75,25 +80,30 @@
         .sheet-head h2 { font-size: 1.15rem; font-weight: 700; margin: 0; }
         .sheet .list-group { overflow-y: auto; min-height: 0; }
         .sheet .list-group-item { border-left: 0; border-right: 0; padding: .6rem 1rem; }
-        .close-btn { width: 32px; height: 32px; border-radius: 50%; border: 0; background: var(--slate-2); color: var(--text); flex: none; }
+        .close-btn { width: 32px; height: 32px; border-radius: 50%; border: 0; background: var(--ui); color: #fff; flex: none; }
+        .close-btn:hover, .close-btn:active { background: var(--ui-press); }
 
         /* Buttons, sliders, popups, map controls and legends in the same scheme */
         .btn { border-radius: 999px; }
-        .btn-primary, .btn-success { --bs-btn-bg: var(--magenta); --bs-btn-border-color: var(--magenta); --bs-btn-color: #fff;
-                       --bs-btn-hover-bg: var(--pink); --bs-btn-hover-border-color: var(--pink); --bs-btn-hover-color: #fff;
-                       --bs-btn-active-bg: var(--pink); --bs-btn-active-border-color: var(--pink); }
-        .btn-outline-secondary { --bs-btn-color: var(--text); --bs-btn-border-color: var(--slate-2);
-                                 --bs-btn-hover-bg: var(--slate-2); --bs-btn-hover-border-color: var(--slate-2); --bs-btn-hover-color: #fff; }
+        .btn-primary, .btn-success { --bs-btn-bg: var(--ui); --bs-btn-border-color: var(--ui); --bs-btn-color: #fff;
+                       --bs-btn-hover-bg: var(--ui-press); --bs-btn-hover-border-color: var(--ui-press); --bs-btn-hover-color: #fff;
+                       --bs-btn-active-bg: var(--ui-on); --bs-btn-active-border-color: var(--ui-on); --bs-btn-active-color: #fff; }
+        .btn-outline-secondary { --bs-btn-color: var(--ui); --bs-btn-border-color: var(--ui);
+                                 --bs-btn-hover-bg: var(--ui-press); --bs-btn-hover-border-color: var(--ui-press); --bs-btn-hover-color: #fff;
+                                 --bs-btn-active-bg: var(--ui-on); --bs-btn-active-border-color: var(--ui-on); --bs-btn-active-color: #fff; }
         .form-range::-webkit-slider-runnable-track { background: var(--slate-2); }
         .form-range::-moz-range-track { background: var(--slate-2); }
-        .form-range::-webkit-slider-thumb { background: var(--magenta); }
-        .form-range::-moz-range-thumb { background: var(--magenta); }
+        .form-range::-webkit-slider-thumb { background: var(--ui); }
+        .form-range::-moz-range-thumb { background: var(--ui); }
+        .form-range::-webkit-slider-thumb:active { background: var(--ui-press); }
+        .form-range::-moz-range-thumb:active { background: var(--ui-press); }
         .form-range:focus::-webkit-slider-thumb { box-shadow: 0 0 0 .25rem rgba(242, 8, 138, .35); }
         .leaflet-popup-content-wrapper, .leaflet-popup-tip { background: var(--slate); color: var(--text); box-shadow: var(--shadow); }
         .leaflet-popup-content-wrapper { border-radius: 18px; border: 1px solid var(--slate-2); }
         .leaflet-container a.leaflet-popup-close-button { color: var(--muted); }
-        .leaflet-control-zoom { border: 1px solid var(--slate-2) !important; box-shadow: var(--shadow) !important; border-radius: 12px !important; overflow: hidden; }
-        .leaflet-control-zoom a { background: var(--slate) !important; color: var(--text) !important; border-color: var(--slate-2) !important; }
+        .leaflet-control-zoom { border: 0 !important; box-shadow: var(--shadow) !important; border-radius: 12px !important; overflow: hidden; }
+        .leaflet-control-zoom a { background: var(--ui) !important; color: #fff !important; border-color: rgba(255, 255, 255, .3) !important; }
+        .leaflet-control-zoom a:hover, .leaflet-control-zoom a:active { background: var(--ui-press) !important; }
         .leaflet-control-attribution { background: rgba(42, 56, 67, .85) !important; color: var(--muted); }
         .leaflet-control-attribution a { color: var(--text); }
         .leaflet-control-scale-line { background: rgba(42, 56, 67, .8); color: var(--text); border-color: var(--muted); }
