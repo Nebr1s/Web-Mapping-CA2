@@ -40,7 +40,8 @@
         }
     </style>
 </head>
-<body>
+<!-- data-user: the logged-in username (empty when logged out); app.js uses it to show Edit/Delete on your places -->
+<body data-user="{{ user.username }}">
 <!-- Top bar. user.is_authenticated comes from Django's auth context processor. -->
 <nav class="navbar navbar-dark bg-dark px-3">
     <a class="navbar-brand" href="/">Dublin Spots</a>
@@ -50,7 +51,8 @@
         <button id="densityBtn" class="btn btn-sm btn-outline-light" aria-pressed="false" title="Colour neighbourhoods by places per km²">Density</button>
         <button id="installBtn" class="btn btn-sm btn-warning d-none">Install app</button>
         {% if user.is_authenticated %}
-            <span class="text-light small d-none d-sm-inline">Hi, {{ user.username }}</span>
+            <button id="addBtn" class="btn btn-sm btn-success" title="Add a place to the map">+ Add</button>
+            <span class="text-light small d-none d-md-inline">Hi, {{ user.username }}</span>
             <!-- Django 5 only allows logout by POST, hence a form instead of a link -->
             <form method="post" action="{% url 'logout' %}" class="m-0">
                 {% csrf_token %}

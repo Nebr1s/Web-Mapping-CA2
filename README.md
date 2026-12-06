@@ -27,11 +27,13 @@ CA2 reuses the CA1 project set-up (Docker stack, Django, login, security setting
 - **Directions + detours**: every place's popup has **Directions** (a walking route from your location) and **Start here** (route from that place instead). The route is drawn on the map with a dashed corridor showing the search distance (like the "Near me" circle), and a panel lists the venues within that distance (25–500 m) in the order you pass them, e.g. "after 600 m · 40 m off", for detours on the way. PostGIS finds them with `ST_DWithin` on the route line and orders them with `ST_LineLocatePoint`
 - **Search by name**: a search box suggests matching places as you type, closest to the map view first (PostGIS distance sort). Pick one to fly there and open its popup
 - **Density map (spatial analytics)**: the **Density** button colours all 300 neighbourhoods by places per km² (a choropleth with a legend, classes are quartiles). Click a neighbourhood for its place count, area and density. PostGIS computes all of it in one query
+- **Opening hours**: place popups show today's hours (e.g. "Today: 10am–8pm" or "Closed today"), worked out in Dublin time from OpenStreetMap's `opening_hours` tag (about 30% of venues have it; 97% of those are readable)
+- **Colour key** for the dots (café, pub, restaurant, supermarket), shown at street-level zoom
 - Places in view (zoom 14+) are loaded with a bounding-box query as you pan, drawn on a canvas so hundreds stay smooth
 - **Companion admin site**: add/edit places and browse neighbourhoods on a map widget at `/admin/`
 - **Installable PWA**: web app manifest, app icons and an "Install app" button
 - **Works offline**: a service worker caches the app shell, API responses and the map tiles you have viewed, and an offline badge is shown when the connection drops
-- Log in / log out with Django's built-in authentication
+- **Accounts + add your own places**: create an account (sign-up page) or log in, then **+ Add** and tap the map to add a place (name, category, description). It's stored in PostGIS and shown to everyone. Your own places get **Edit** / **Delete**; nobody else can change them. New places must be inside County Dublin (checked with PostGIS `ST_Contains`)
 - Fully containerised: Django + Gunicorn, PostGIS, pgAdmin 4 and Nginx reverse proxy on an isolated Docker network
 
 ## Technology stack
@@ -167,13 +169,15 @@ is not charged for compute; the data and DNS name are kept).
 6. Tap a place and choose **Directions** for a walking route from you (or **Start here** first, then Directions on another place). Move the slider to see venues closer to or further from the route; tap one to open it.
 7. Type a name (e.g. "Brazen") in the search box at the top right and pick a result, or press Enter for the first one.
 8. Click **Density** to colour the neighbourhoods by places per km²; click again to hide it.
-9. **Log in** (top right) with the test credentials. Staff can manage places in the admin.
+9. **Log in** (top right), or **Create one** on the login page. Tap **+ Add**, tap the map (it zooms in first if you are far out), fill in the form and **Save**. Open your place to **Edit** or **Delete** it. The test account can also open `/admin/`.
 
 ## REST API
 
 | Endpoint | Description |
 |---|---|
 | `GET /api/places/?in_bbox=minLng,minLat,maxLng,maxLat` | Places as a GeoJSON FeatureCollection, optionally only those in a bounding box |
+| `POST /api/places/` | Add a place (logged in; GeoJSON Feature with a Point and `name`, `category`, `description`). 400 if outside County Dublin |
+| `PATCH` / `DELETE /api/places/<id>/` | Edit or delete a place you added (403 for anyone else's, and for seed/OpenStreetMap places) |
 | `GET /api/places/<id>/` | One place (GeoJSON Feature) |
 | `GET /api/places/search/?q=&lat=&lng=` | Up to 10 places whose name contains `q` (at least 2 characters, case-insensitive), closest to `lat`/`lng` first, each with `distance_m` |
 | `GET /api/places/route/?from_lat=&from_lng=&to_lat=&to_lng=&buffer=150` | Walking route (GeoJSON line with `distance_m`, `duration_s`) its `corridor` (the line buffered by `buffer` m, drawn dashed), and up to 100 places within `buffer` m of it (10–1000), in route order, each with `along_m` and `distance_m` (off the route). 503 if the routing service is down |
@@ -182,7 +186,7 @@ is not charged for compute; the data and DNS name are kept).
 | `GET /api/neighbourhoods/at/?lat=&lng=` | The neighbourhood containing the point, 404 outside County Dublin |
 | `GET /api/neighbourhoods/stats/` | All neighbourhoods (simplified outlines) with `place_count`, `area_km2` and `density` (places per km²) |
 
-Bad parameters return 400 with the field errors. All endpoints are read-only; places are edited in the admin.
+Bad parameters return 400 with the field errors. Writes need a login (Django session + CSRF token); everything else is read-only.
 
 Spatial queries, all through GeoDjango (no raw SQL) and all using GiST spatial indexes:
 
@@ -197,6 +201,7 @@ Spatial queries, all through GeoDjango (no raw SQL) and all using GiST spatial i
 
 - **Places**: `places/overpass.py` sends an Overpass QL `around` query and upserts the results (`bulk_create(update_conflicts=True)` on `osm_id`). Each fetched circle is saved as a `FetchedArea`. `manage.py load_venues` fetches one 32 km circle covering all of County Dublin (about 30 s), so every search inside it is answered from PostGIS. Searches outside it fetch their own circle live. If `overpass-api.de` fails (or a mirror answers with an HTML error page), it tries the next server, and if all fail live imports pause for 60 s so users aren't kept waiting.
 - **Walking routes**: `places/routing.py` asks OSRM on the FOSSGIS servers (`routing.openstreetmap.de`, foot profile; the routing behind openstreetmap.org's directions). Routes are cached for an hour, so moving the detour slider doesn't call it again.
+- **Opening hours**: the import keeps each place's `opening_hours` tag. `places/opening_hours.py` reads the common forms (day ranges, several time slots, past midnight, `off`, `24/7`, `PH` ignored) and the API returns `hours_today`. Rare forms (months, sunrise, comments) are skipped, so those places show no hours.
 - **Neighbourhoods**: `manage.py load_neighbourhoods` downloads County Dublin's electoral divisions (`admin_level=9`). GDAL's OSM driver (`ogr2ogr`) assembles the boundary relations into multipolygons. OSM also holds older editions of the same areas (1970s divisions, 1986 wards) that overlap the current ones, so the command drops those by name and keeps the smallest polygon wherever two overlap. That leaves 300 neighbourhoods, and every point is in at most one.
 
 ## Architecture
@@ -230,7 +235,7 @@ Only Nginx (8080) and pgAdmin (5051) are published to the host. The database is 
 CA2/
 ├── config/                         Django project settings
 │   ├── settings.py                 All settings; secrets, DB and hosts come from environment variables (.env)
-│   ├── urls.py                     Top-level URL map: /admin/, /accounts/ (login/logout), everything else to places
+│   ├── urls.py                     Top-level URL map: /admin/, /accounts/ (login, logout, signup), everything else to places
 │   └── wsgi.py                     Entry point Gunicorn uses to run the app
 ├── places/                         The app: models, REST API, Overpass client, tests
 │   ├── models.py                   Place (point, geography), Neighbourhood (multipolygon), FetchedArea (Overpass cache)
@@ -239,6 +244,7 @@ CA2/
 │   ├── urls.py                     DRF router for /api/..., the page at / and the service worker at /sw.js
 │   ├── overpass.py                 OpenStreetMap Overpass API client: imports places around the user, caches areas
 │   ├── routing.py                  OSRM client: walking routes for Directions, cached
+│   ├── opening_hours.py            Reads OSM opening_hours tags ("Mo-Fr 08:00-18:00; Su off") into today's hours
 │   ├── admin.py                    Companion admin site: places and neighbourhoods on a map widget
 │   ├── apps.py                     Django app config
 │   ├── tests.py                    API, search, route (OSRM mocked), geofence, density stats, Overpass import (mocked) and neighbourhood loader tests
@@ -250,10 +256,13 @@ CA2/
 │       ├── 0002_seed_places.py     Data migration: hand-written Dublin places (8 venues are kept by 0004)
 │       ├── 0003_...osm_id.py       Neighbourhood + FetchedArea tables, Place.osm_id
 │       ├── 0004_venues_only.py     Venues only: deletes museums/parks/landmarks, narrows the categories
-│       └── 0005_supermarkets.py    Adds the supermarket category, clears the Overpass cache so areas are re-fetched
+│       ├── 0005_supermarkets.py    Adds the supermarket category, clears the Overpass cache so areas are re-fetched
+│       ├── 0006_place_added_by.py  Place.added_by: the user who added a place
+│       └── 0007_place_opening_hours.py  Place.opening_hours from OSM; clears the Overpass cache so Dublin is re-imported
 ├── templates/
 │   ├── places/index.html           The single page: navbar, map, "Near me" panel, neighbourhood badge, toast
 │   ├── registration/login.html     Login form for Django's built-in auth views
+│   ├── registration/signup.html    Create-account form (UserCreationForm)
 │   └── sw.js                       Service worker (offline caching), served at /sw.js so it controls the whole site
 ├── static/
 │   ├── app.js                      All front-end logic: Leaflet map, places, search, GPS tracking, geofence, density map, directions, PWA install
@@ -278,15 +287,16 @@ CA2/
 - Secrets and credentials come from `.env`, which is git-ignored. `.env.example` holds the template only.
 - `DEBUG=False` by default, `ALLOWED_HOSTS` is set from the environment, and Gunicorn serves the app instead of the dev server.
 - The container runs as a non-root user. The database port is not exposed to the host.
+- Only the user who added a place can change or delete it (DRF object permission `IsOwnerOrReadOnly`); passwords go through Django's password validators.
 - CSRF protection on all writes, HTTP-only session cookies, `X-Frame-Options: DENY`, `nosniff`, and the Nginx version is hidden.
 - In the cloud: HTTPS only (Let's Encrypt, TLS 1.2/1.3), Secure cookies, and only ports 80/443 public (pgAdmin via SSH tunnel).
 
 ## Known issues / limitations
 
 - The local stack is HTTP only (Chrome treats `localhost` as secure, so GPS and the service worker still work). The cloud deployment uses HTTPS.
-- No user sign-up page. Users are created in the Django admin.
 - The public Overpass servers are often overloaded (HTTP 429/502/504, timeouts, or mirrors whose database is down). Dublin is preloaded so this only affects live imports outside the county, which then show the places already stored. If the start-up load fails, run `load_venues` again later.
 - The density map counts the venues mapped in OpenStreetMap, so it reflects how well an area is mapped as well as how many venues it has.
 - Directions use the public FOSSGIS OSRM server, meant for light use. If it is down, Directions shows a message and the rest of the app works. Routes start at your location or at a place, not at any point on the map.
+- Opening hours come from OpenStreetMap volunteers, so they can be missing or out of date. Public holidays are ignored.
 - Neighbourhoods cover County Dublin only. Elsewhere the badge says "Outside County Dublin".
 - Place names from OpenStreetMap are matched against the seed places by name only, to avoid showing duplicates.

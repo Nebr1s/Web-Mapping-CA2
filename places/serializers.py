@@ -3,17 +3,37 @@ from rest_framework import serializers
 from rest_framework_gis.fields import GeometryField
 from rest_framework_gis.serializers import GeoFeatureModelSerializer
 
+from . import opening_hours
 from .models import Neighbourhood, Place
 
 
 class PlaceSerializer(GeoFeatureModelSerializer):
+    """Read: a place as a GeoJSON Feature. Write (POST/PATCH by a logged-in user): name, category, description and
+    the point geometry, e.g. {"type": "Feature", "geometry": {"type": "Point", "coordinates": [lng, lat]},
+    "properties": {"name": ..., "category": ..., "description": ...}}"""
     # Only present when the queryset was annotated with a distance (the nearest endpoint)
     distance_m = serializers.SerializerMethodField()
+    added_by = serializers.SlugRelatedField(slug_field="username", read_only=True)
+    description = serializers.CharField(max_length=500, required=False, allow_blank=True)
+    # Today's opening hours in Dublin, e.g. "10am–8pm" or "Closed today"; null if unknown or not readable
+    hours_today = serializers.SerializerMethodField()
 
     class Meta:
         model = Place
         geo_field = "location"
-        fields = ["id", "name", "category", "description", "osm_id", "distance_m"]
+        fields = ["id", "name", "category", "description", "osm_id", "added_by", "hours_today", "distance_m"]
+        read_only_fields = ["osm_id"]
+
+    def validate_location(self, point):
+        """New places must be in County Dublin: inside one of the neighbourhood polygons (PostGIS ST_Contains).
+        Skipped if the neighbourhoods haven't been loaded, so adding still works then."""
+        hoods = Neighbourhood.objects.all()
+        if hoods.exists() and not hoods.filter(boundary__contains=point).exists():
+            raise serializers.ValidationError("Places can only be added inside County Dublin.")
+        return point
+
+    def get_hours_today(self, obj):
+        return opening_hours.today_hours(obj.opening_hours) if obj.opening_hours else None
 
     def get_distance_m(self, obj):
         d = getattr(obj, "distance", None)

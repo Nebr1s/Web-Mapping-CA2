@@ -77,7 +77,8 @@ def fetch_places(lat, lng, radius, timeout):
     `timeout` (seconds) applies both server-side and to each HTTP request.
     Raises OSError/ValueError/KeyError when Overpass fails (network, timeout, HTTP 429-504, bad JSON, error reply)."""
     elements = json.loads(post(places_query(lat, lng, radius, timeout), timeout=timeout))["elements"]
-    # shortcut: seed places are matched to OSM by name only (skips OSM duplicates of them), fine for 8 seeds
+    # shortcut: seed and user-added places are matched to OSM by name only (skips OSM duplicates of them);
+    # fine while there are few of them
     seed_names = {n.lower() for n in Place.objects.filter(osm_id__isnull=True).values_list("name", flat=True)}
     places = []
     for el in elements:
@@ -87,12 +88,13 @@ def fetch_places(lat, lng, radius, timeout):
         if cat and "lat" in pos and tags["name"].lower() not in seed_names:
             places.append(Place(
                 osm_id=f"{el['type']}/{el['id']}", name=tags["name"][:120], category=cat,
-                description=tags.get("description", "")[:500], location=Point(pos["lon"], pos["lat"], srid=4326),
+                description=tags.get("description", "")[:500], opening_hours=tags.get("opening_hours", "")[:255],
+                location=Point(pos["lon"], pos["lat"], srid=4326),
             ))
     # Upsert (INSERT ... ON CONFLICT (osm_id) DO UPDATE), so re-imports refresh existing rows
     Place.objects.bulk_create(
         places, update_conflicts=True, unique_fields=["osm_id"],
-        update_fields=["name", "category", "description", "location"],
+        update_fields=["name", "category", "description", "opening_hours", "location"],
     )
     FetchedArea.objects.create(center=Point(lng, lat, srid=4326), radius=radius)
     return len(places)

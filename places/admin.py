@@ -6,7 +6,7 @@ from .models import Neighbourhood, Place
 
 @admin.register(Place)
 class PlaceAdmin(admin.GISModelAdmin):
-    list_display = ["name", "category", "osm_id"]
+    list_display = ["name", "category", "added_by", "osm_id"]
     list_filter = ["category"]
     search_fields = ["name", "description"]
 

@@ -292,3 +292,111 @@ class RouteTests(TestCase):
     def test_bad_parameters_rejected(self):
         self.assertEqual(self.client.get(self.URL, {"from_lat": 53.3}).status_code, 400)
         self.assertEqual(self.client.get(self.URL, {**self.TRIP, "buffer": 5000}).status_code, 400)
+
+
+class UserPlacesTests(TestCase):
+    """Logged-in users add places on the map; only the user who added a place can edit or delete it."""
+    URL = "/api/places/"
+
+    def setUp(self):
+        from django.contrib.auth.models import User
+        # County Dublin for the "inside Dublin" check: a box around the city centre
+        Neighbourhood.objects.create(name="Centre", osm_id=1, boundary=MultiPolygon(Polygon.from_bbox((-6.30, 53.33, -6.23, 53.36))))
+        self.alice = User.objects.create_user("alice", password="pw-alice-123")
+        self.bob = User.objects.create_user("bob", password="pw-bob-123")
+
+    def feature(self, lng=-6.26, lat=53.345, **props):
+        return {"type": "Feature", "geometry": {"type": "Point", "coordinates": [lng, lat]},
+                "properties": {"name": "Alice's Café", "category": "cafe", "description": "Test", **props}}
+
+    def post(self, data):
+        return self.client.post(self.URL, data, content_type="application/json")
+
+    def test_logged_out_cannot_add(self):
+        self.assertEqual(self.post(self.feature()).status_code, 403)
+
+    def test_add_edit_delete_own_place(self):
+        self.client.force_login(self.alice)
+        res = self.post(self.feature())
+        self.assertEqual(res.status_code, 201)
+        place = Place.objects.get(pk=res.json()["id"])
+        self.assertEqual((place.added_by, place.name, round(place.location.x, 3)), (self.alice, "Alice's Café", -6.26))
+        self.assertEqual(res.json()["properties"]["added_by"], "alice")
+        # shows up for everyone in the map view
+        self.client.logout()
+        names = [f["properties"]["name"] for f in self.client.get(self.URL, {"in_bbox": "-6.27,53.34,-6.25,53.35"}).json()["features"]]
+        self.assertIn("Alice's Café", names)
+        self.client.force_login(self.alice)
+        patch = self.client.patch(f"{self.URL}{place.pk}/", {"type": "Feature", "properties": {"name": "Renamed"}}, content_type="application/json")
+        self.assertEqual(patch.status_code, 200)
+        self.assertEqual(self.client.delete(f"{self.URL}{place.pk}/").status_code, 204)
+        self.assertFalse(Place.objects.filter(pk=place.pk).exists())
+
+    def test_cannot_change_other_peoples_or_osm_places(self):
+        place = Place.objects.create(name="Alice's", category="pub", location="POINT(-6.26 53.345)", added_by=self.alice)
+        seed = Place.objects.get(name="Kehoe's")  # from the seed migration, nobody owns it
+        self.client.force_login(self.bob)
+        for p in (place, seed):
+            self.assertEqual(self.client.delete(f"{self.URL}{p.pk}/").status_code, 403)
+            self.assertEqual(self.client.patch(f"{self.URL}{p.pk}/", {"type": "Feature", "properties": {"name": "x"}},
+                                               content_type="application/json").status_code, 403)
+
+    def test_must_be_inside_dublin_and_valid(self):
+        self.client.force_login(self.alice)
+        res = self.post(self.feature(lng=-8.47, lat=51.90))  # Cork
+        self.assertEqual(res.status_code, 400)
+        self.assertIn("County Dublin", json.dumps(res.json()))
+        self.assertEqual(self.post(self.feature(category="nightclub")).status_code, 400)
+        self.assertEqual(self.post(self.feature(name="")).status_code, 400)
+
+
+class SignupTests(TestCase):
+    def test_signup_logs_in(self):
+        from django.contrib.auth.models import User
+        res = self.client.post("/accounts/signup/", {"username": "newuser", "password1": "a-Long-pass-9876", "password2": "a-Long-pass-9876"})
+        self.assertRedirects(res, "/")
+        self.assertTrue(User.objects.filter(username="newuser").exists())
+        self.assertContains(self.client.get("/"), 'data-user="newuser"')
+
+    def test_bad_signup_shows_errors(self):
+        res = self.client.post("/accounts/signup/", {"username": "x", "password1": "123", "password2": "456"})
+        self.assertEqual(res.status_code, 200)
+        self.assertContains(res, "invalid-feedback")
+
+
+class OpeningHoursTests(TestCase):
+    """Real opening_hours tags from Dublin venues on OpenStreetMap. 2026-12-07 is a Monday."""
+
+    def hours(self, spec, weekday):
+        from datetime import datetime
+        from places.opening_hours import today_hours
+        return today_hours(spec, datetime(2026, 12, 7 + weekday, 12))
+
+    def test_common_forms(self):
+        self.assertEqual(self.hours("Mo-Su 10:00-20:00", 0), "10am–8pm")
+        self.assertEqual(self.hours("Tu-Th 12:00-14:30, 17:00-22:00", 1), "12pm–2:30pm, 5pm–10pm")  # two slots
+        self.assertEqual(self.hours("Mo-Su 07:00-24:00", 2), "7am–midnight")
+        self.assertEqual(self.hours("24/7", 3), "Open 24 hours")
+
+    def test_rules_days_and_overnight(self):
+        spec = "Mo-Th 12:00-23:30, Fr-Sa 12:00-01:30, Su 12:00-23:00"  # rules separated by "," before a day
+        self.assertEqual(self.hours(spec, 4), "12pm–1:30am")  # Friday, past midnight
+        self.assertEqual(self.hours(spec, 6), "12pm–11pm")
+        self.assertEqual(self.hours("Mo-Sa 09:00-17:00; Su off", 6), "Closed today")
+        self.assertEqual(self.hours("Mo-Fr 09:00-17:00", 5), "Closed today")  # days not mentioned are closed
+        self.assertEqual(self.hours("Fr-Mo 18:00-23:00", 0), "6pm–11pm")  # day range wrapping over Sunday
+        self.assertEqual(self.hours("PH,Mo-Su 07:00-19:00", 5), "7am–7pm")  # public-holiday code ignored
+        self.assertEqual(self.hours("Mo-Th 16:00-22:00+; Sa,Su 14:00-22:00+", 5), "2pm–10pm")  # open end
+        self.assertEqual(self.hours("Mo-Fr 12:00-24:00, Fr,Sa 11:00-02:00", 4), "11am–2am")  # later rule wins
+        self.assertEqual(self.hours("Mo-Fr 09:00-20:00; Sa, Su 09:00-21:00", 6), "9am–9pm")  # space in day list
+
+    def test_unreadable_is_none(self):
+        for spec in ["sunrise-sunset", "Jan-Mar Mo-Fr 09:00-17:00", "Mo-Fr", 'Mo-Fr 09:00-17:00 "by appointment"']:
+            self.assertIsNone(self.hours(spec, 0), spec)
+
+    def test_api_returns_hours_today(self):
+        Place.objects.create(name="Always Open", category="cafe", location="POINT(-6.26 53.345)", opening_hours="24/7")
+        res = self.client.get("/api/places/search/", {"q": "Always Open", "lat": 53.345, "lng": -6.26})
+        self.assertEqual(res.json()["features"][0]["properties"]["hours_today"], "Open 24 hours")
+        kehoes = self.client.get("/api/places/search/", {"q": "Kehoe", "lat": 53.345, "lng": -6.26}).json()
+        self.assertIsNone(kehoes["features"][0]["properties"]["hours_today"])  # seed place, no hours

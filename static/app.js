@@ -67,6 +67,8 @@ installBtn.addEventListener('click', async () => {
 
 // One colour per Place.Category (places/models.py). Circle markers need no icon images, so nothing extra to cache.
 const COLOURS = {cafe: '#8d5524', pub: '#198754', restaurant: '#dc3545', supermarket: '#fd7e14'};
+const CATEGORY_NAMES = {cafe: 'Café', pub: 'Pub', restaurant: 'Restaurant', supermarket: 'Supermarket'};
+const USER = document.body.dataset.user; // logged-in username ('' when logged out), for Edit/Delete on your places
 const MIN_ZOOM = 14; // below this a view can hold thousands of imported OSM places, too many to draw
 
 function popupHtml(f) {
@@ -74,8 +76,11 @@ function popupHtml(f) {
     div.innerHTML = '<strong></strong><br><span class="text-muted"></span><br><span></span>';
     const [name, cat, desc] = div.querySelectorAll('strong, span');
     name.textContent = f.properties.name;
-    cat.textContent = f.properties.category;
+    cat.textContent = CATEGORY_NAMES[f.properties.category] ?? f.properties.category;
     desc.textContent = f.properties.description;
+    if (f.properties.hours_today) { // from OpenStreetMap's opening_hours, worked out for today on the server
+        cat.after(document.createElement('br'), Object.assign(document.createElement('span'), {textContent: `🕒 Today: ${f.properties.hours_today}`}));
+    }
     // Directions to this place (from your location, or from the place picked with "Start here")
     const buttons = Object.assign(document.createElement('div'), {className: 'd-flex gap-1 mt-2'});
     const button = (text, cls, onClick) => Object.assign(document.createElement('button'), {
@@ -83,6 +88,14 @@ function popupHtml(f) {
     });
     buttons.append(button('Directions', 'btn-primary', () => directionsTo(f)), button('Start here', 'btn-outline-secondary', () => startFrom(f)));
     div.append(buttons);
+    if (f.properties.added_by) {
+        div.append(Object.assign(document.createElement('div'), {className: 'small text-muted mt-1', textContent: `Added by ${f.properties.added_by}`}));
+    }
+    if (USER && f.properties.added_by === USER) { // your own place: the API only lets you change these
+        const own = Object.assign(document.createElement('div'), {className: 'd-flex gap-1 mt-1'});
+        own.append(button('Edit', 'btn-outline-primary', () => placeForm(featureLatLng(f), f)), button('Delete', 'btn-outline-danger', () => deletePlace(f)));
+        div.append(own);
+    }
     return div;
 }
 
@@ -109,6 +122,20 @@ async function loadView() {
     const res = await fetch(`/api/places/?in_bbox=${map.getBounds().toBBoxString()}`, {signal: viewRequest.signal});
     viewLayer.clearLayers().addData(await res.json());
 }
+// Colour key for the dots, shown when they are (zoom 14+). Bottom right, above the Density legend when both are on.
+const dotLegend = L.control({position: 'bottomright'});
+dotLegend.onAdd = () => {
+    const div = L.DomUtil.create('div', 'card shadow-sm px-2 py-1 small');
+    // only our own constants go into this HTML, so innerHTML is safe here
+    div.innerHTML = Object.entries(CATEGORY_NAMES).map(([key, name]) =>
+        `<div><span style="display:inline-block;width:10px;height:10px;border-radius:50%;background:${COLOURS[key]}"></span> ${name}</div>`
+    ).join('');
+    return div;
+};
+const toggleDotLegend = () => map.getZoom() >= MIN_ZOOM ? dotLegend.addTo(map) : dotLegend.remove();
+map.on('zoomend', toggleDotLegend);
+toggleDotLegend();
+
 const reloadView = () => loadView().catch(err => err.name !== 'AbortError' && console.warn('Could not load places:', err));
 map.on('moveend', reloadView);
 reloadView();
@@ -562,3 +589,99 @@ document.getElementById('routeClose').addEventListener('click', closeRoute);
 // Range slider: the label follows while dragging, the list reloads on release (the route itself is cached server-side)
 bufferRange.addEventListener('input', () => { bufferLabel.textContent = formatDistance(Number(bufferRange.value)); });
 bufferRange.addEventListener('change', () => { if (trip) showRoute().catch(err => routeMessage(err.message)); });
+
+// ---------- Logged-in users: add, edit and delete your own places ----------
+
+// "+ Add" -> tap the map -> fill in the popup form -> POST /api/places/ (stored in PostGIS, shown to everyone).
+// Your own places get Edit/Delete in their popup. The server checks you are logged in, that the place is yours,
+// and that it lies inside County Dublin (ST_Contains with the neighbourhoods).
+const addBtn = document.getElementById('addBtn'); // only on the page when logged in
+let adding = false;
+
+// Django rejects writes without the CSRF token; it's in the csrftoken cookie (set by the index view)
+const csrfToken = () => document.cookie.match(/(?:^|; )csrftoken=([^;]+)/)?.[1] ?? '';
+
+async function sendPlace(method, url, body) {
+    const res = await fetch(url, {
+        method, headers: {'Content-Type': 'application/json', 'X-CSRFToken': csrfToken()}, body: body && JSON.stringify(body),
+    });
+    if (res.ok) return res.status === 204 ? null : res.json();
+    const errors = await res.json().catch(() => ({})); // DRF: {"field": ["message", ...]} or {"detail": "..."}
+    throw new Error(Object.values(errors).flat().join(' ') || `Could not save (HTTP ${res.status})`);
+}
+
+function stopAdding() {
+    adding = false;
+    addBtn.textContent = '+ Add';
+    map.getContainer().style.cursor = '';
+    map.off('click', onAddClick);
+}
+
+function onAddClick(e) {
+    if (map.getZoom() < 16) { // too far out to place it precisely: zoom in on the tap first
+        map.setView(e.latlng, 17);
+        return showToast('Now tap the exact spot.');
+    }
+    stopAdding();
+    placeForm(e.latlng);
+}
+
+// The add/edit form, in a popup at the place. `f` is the place being edited, or undefined for a new one.
+function placeForm(latlng, f) {
+    const form = document.createElement('form');
+    form.style.minWidth = '220px';
+    form.innerHTML = `
+        <strong class="d-block mb-2"></strong>
+        <input name="name" class="form-control form-control-sm mb-2" placeholder="Name" maxlength="120" required>
+        <select name="category" class="form-select form-select-sm mb-2"></select>
+        <textarea name="description" class="form-control form-control-sm mb-2" placeholder="Description (optional)" maxlength="500" rows="2"></textarea>
+        <div class="text-danger small mb-2" role="alert"></div>
+        <div class="d-flex gap-1"><button class="btn btn-sm btn-success">Save</button>
+        <button type="button" class="btn btn-sm btn-outline-secondary">Cancel</button></div>`;
+    form.querySelector('strong').textContent = f ? 'Edit place' : 'New place';
+    form.elements.category.append(...Object.entries(CATEGORY_NAMES).map(([value, label]) => new Option(label, value)));
+    // values set as properties, not in the HTML string, so names can't inject markup
+    form.elements.name.value = f?.properties.name ?? '';
+    form.elements.category.value = f?.properties.category ?? 'cafe';
+    form.elements.description.value = f?.properties.description ?? '';
+    form.querySelector('[type=button]').onclick = () => map.closePopup();
+    form.onsubmit = async e => {
+        e.preventDefault();
+        const props = {name: form.elements.name.value.trim(), category: form.elements.category.value, description: form.elements.description.value.trim()};
+        try {
+            const saved = f
+                ? await sendPlace('PATCH', `/api/places/${f.id}/`, {type: 'Feature', properties: props})
+                : await sendPlace('POST', '/api/places/', {type: 'Feature', properties: props,
+                    geometry: {type: 'Point', coordinates: [latlng.lng, latlng.lat]}});
+            reloadView();
+            L.popup().setLatLng(featureLatLng(saved)).setContent(popupHtml(saved)).openOn(map);
+            showToast(f ? 'Place updated.' : `${saved.properties.name} added to the map.`);
+        } catch (err) {
+            form.querySelector('[role=alert]').textContent = err.message;
+        }
+    };
+    L.popup({closeOnClick: false}).setLatLng(latlng).setContent(form).openOn(map);
+    form.elements.name.focus();
+}
+
+async function deletePlace(f) {
+    if (!confirm(`Delete "${f.properties.name}"?`)) return;
+    try {
+        await sendPlace('DELETE', `/api/places/${f.id}/`);
+        map.closePopup();
+        reloadView();
+        showToast(`${f.properties.name} deleted.`);
+    } catch (err) {
+        showToast(err.message);
+    }
+}
+
+addBtn?.addEventListener('click', () => {
+    if (adding) return stopAdding(); // the button toggles to "Cancel"
+    adding = true;
+    addBtn.textContent = 'Cancel';
+    map.getContainer().style.cursor = 'crosshair';
+    map.closePopup();
+    map.on('click', onAddClick);
+    showToast('Tap the map where the place is.');
+});
