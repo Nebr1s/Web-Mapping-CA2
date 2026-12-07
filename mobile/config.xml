@@ -1,0 +1,27 @@
+<?xml version='1.0' encoding='utf-8'?>
+<!-- Cordova wrapper for the Dublin Spots PWA: an Android app whose WebView opens the deployed site, so the app and the
+     website are the same code (login, API calls and the service worker all work as on the web, same origin).
+     The geolocation plugin adds Android's location permissions; www/index.html uses it to ask for them at start-up. -->
+<widget id="ie.dublinspots.app" version="1.0.1" xmlns="http://www.w3.org/ns/widgets" xmlns:cdv="http://cordova.apache.org/ns/1.0">
+    <name>Dublin Spots</name>
+    <description>Cafés, pubs, restaurants and supermarkets near you in Dublin.</description>
+    <author>Erik</author>
+
+    <!-- www/index.html asks for location permission, then opens the site -->
+    <content src="index.html" />
+    <!-- The site may load inside the app; any other link (e.g. OpenStreetMap credits) opens in the browser -->
+    <allow-navigation href="https://dublinspots-ca2.swedencentral.cloudapp.azure.com/*" />
+    <allow-intent href="https://*/*" />
+    <allow-intent href="http://*/*" />
+
+    <!-- Shown instead of Android's error page if the site can't be loaded (no connection on first launch) -->
+    <preference name="ErrorUrl" value="offline.html" />
+    <preference name="BackgroundColor" value="0xff2a3843" />
+    <preference name="StatusBarBackgroundColor" value="#2a3843" />
+    <preference name="AndroidWindowSplashScreenBackground" value="#2a3843" />
+    <preference name="AndroidWindowSplashScreenAnimatedIcon" value="res/icon.png" />
+
+    <platform name="android">
+        <icon src="res/icon.png" />
+    </platform>
+</widget>

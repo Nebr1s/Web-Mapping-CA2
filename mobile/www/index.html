@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<!-- Start page bundled in the APK. It asks Android for location permission, then opens the live site.
+     Why: the site's own navigator.geolocation calls can't reach Cordova plugins (they run from https://, not the app),
+     and Cordova's WebView never asks Android for the permission by itself, so "Near me" would silently get nothing.
+     cordova.js + cordova-plugin-geolocation only work on pages inside the app, like this one. -->
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="initial-scale=1, width=device-width, viewport-fit=cover">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'unsafe-inline'; script-src 'self' 'unsafe-inline'">
+    <title>Dublin Spots</title>
+    <style>
+        body { margin: 0; height: 100vh; display: grid; place-items: center; background: #2a3843; color: #e8eef3;
+               font-family: system-ui, sans-serif; text-align: center; }
+    </style>
+</head>
+<body>
+<p>Opening Dublin Spots…</p>
+<script src="cordova.js"></script>
+<script>
+    const SITE = 'https://dublinspots-ca2.swedencentral.cloudapp.azure.com/';
+    const openSite = () => location.replace(SITE);
+    document.addEventListener('deviceready', () => {
+        // The geolocation plugin's permission request: shows Android's "Allow Dublin Spots to access this device's
+        // location?" dialog if not yet allowed. The site opens whatever the answer (denied: Near me shows its own message).
+        cordova.exec(openSite, openSite, 'Geolocation', 'getPermission', [true]);
+    });
+</script>
+</body>
+</html>

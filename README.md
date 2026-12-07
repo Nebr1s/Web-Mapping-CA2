@@ -2,7 +2,22 @@
 
 A location-based services app for finding food & drink in Dublin (cafés, pubs, restaurants and supermarkets): a Leaflet map backed by Django, Django REST Framework and PostGIS, delivered as an installable Progressive Web App and deployed to the cloud with Docker.
 
-**Live app:** https://dublinspots-ca2.swedencentral.cloudapp.azure.com (Azure VM, Sweden Central)
+## Try it
+
+There are three ways to use the app; the first two need nothing installed on your computer.
+
+1. **Open the website:** **https://dublinspots-ca2.swedencentral.cloudapp.azure.com/**
+   - It works in any modern browser, on a phone or a computer. It's hosted on an Azure VM (Sweden Central) with HTTPS,
+     which the location and offline features need.
+   - Allow location access when asked, then tap **Near me**.
+   - To add your own places, tap the account button (top right), then **Create account**.
+   - To install it as an app, tap the download button (top right) in Chrome or Edge, or use *Add to Home screen* on a
+     phone.
+2. **Android app:** download [`mobile/DublinSpots-1.0.1.apk`](mobile/DublinSpots-1.0.1.apk) to an Android phone and
+   open it. Allow *Install unknown apps* for your file manager when asked. The app is a Cordova wrapper around the same
+   website, so it needs an internet connection the first time it opens. See [Android app (Cordova)](#android-app-cordova).
+3. **Run it locally with Docker:** see [Setup (local Docker deployment)](#setup-local-docker-deployment). This gives
+   you your own copy at http://localhost:8080, with the admin site and pgAdmin.
 
 CA2 reuses the CA1 project set-up (Docker stack, Django, login, security settings). The CA1 sample data and features were removed so CA2 starts from a clean base.
 
@@ -14,7 +29,7 @@ CA2 reuses the CA1 project set-up (Docker stack, Django, login, security setting
 4. [x] External data: OpenStreetMap Overpass API points of interest, proxied and cached by Django
 5. [x] Spatial analytics: neighbourhood choropleth (place count / density per km²)
 6. [x] Cloud deployment of the Docker stack with HTTPS (needed for service workers and GPS)
-7. [ ] Optional: Cordova Android build (APK) pointing at the cloud API
+7. [x] Optional: Cordova Android build (APK) of the cloud site
 8. [ ] Tests, README, screenshots, demo script
 
 ## Features
@@ -158,6 +173,44 @@ docker compose exec -T db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < p
 **Cost:** a B2s VM uses about $1 of student credit per day. Stop it in the portal when it isn't needed (a stopped VM
 is not charged for compute; the data and DNS name are kept).
 
+## Android app (Cordova)
+
+`mobile/` is an [Apache Cordova](https://cordova.apache.org/) project that wraps the deployed site as a hybrid Android
+app. The app is a native shell around Android's WebView. A small start page bundled in the APK
+(`mobile/www/index.html`) opens `https://dublinspots-ca2.swedencentral.cloudapp.azure.com/` in the WebView. The app and the
+website therefore run the same code. Login, the CSRF cookie and the API calls all work unchanged because they stay on the
+same origin, and the service worker caches the app for offline use inside the WebView too.
+
+- **Location:** `cordova-plugin-geolocation` adds Android's location permissions to the APK. On start-up, the start page
+  calls the plugin, which shows Android's "Allow Dublin Spots to access this device's location?" prompt; then it opens
+  the site. This has to happen on a page inside the app: the site, loaded over https, can't call Cordova plugins, and
+  Cordova's WebView doesn't ask Android for the permission by itself, so without the start page "Near me" got no position.
+- **Navigation:** only the Dublin Spots site may load inside the app (`<allow-navigation>`). Other links, such as the
+  OpenStreetMap credits, open in the phone's browser (`<allow-intent>`).
+- **No connection on first launch:** the bundled `mobile/www/offline.html` (`ErrorUrl`) shows a "Try again" page instead
+  of Android's error page.
+- **App look:** the icon is the PWA icon, and the splash screen and status bar use the map's slate colour.
+
+Build (needs Node.js, JDK 17+, the Android SDK with platform 36, and Gradle):
+
+```powershell
+cd mobile
+npm install                      # Cordova CLI and the geolocation plugin, from package.json
+$env:ANDROID_HOME = "$env:LOCALAPPDATA\Android\Sdk"
+npx cordova prepare android      # creates platforms/ and plugins/ (git-ignored) from config.xml and package.json
+npx cordova build android        # -> platforms/android/app/build/outputs/apk/debug/app-debug.apk
+```
+
+The ready-built APK is in the repo as `mobile/DublinSpots-1.0.1.apk` (a copy of `app-debug.apk`). Bump `version` in
+`config.xml` for each new build you hand out.
+
+Install on a phone: copy the APK to the phone and open it, allowing "Install unknown apps" for the file manager. Or,
+with USB debugging on, run `npx cordova run android` from the same folder. The APK is a debug build signed with the
+Android SDK's debug key, which is fine for sideloading but not for the Play Store.
+
+If the installer keeps showing "Installing" (seen on a Samsung when installing over an older copy), uninstall the old
+app, restart the phone and open the APK again.
+
 ## User guide
 
 1. Open http://localhost:8080 in Chrome or Edge.
@@ -268,6 +321,14 @@ CA2/
 │   ├── app.js                      All front-end logic: Leaflet map, places, search, GPS tracking, geofence, density map, directions, PWA install
 │   ├── manifest.json               PWA web app manifest (name, icons, colours, standalone display)
 │   └── icons/                      App icons, 192 and 512 px
+├── mobile/                         Cordova Android app (hybrid wrapper of the deployed site)
+│   ├── config.xml                  App id/name, the site URL it opens, allowed navigation, icon, colours
+│   ├── package.json                Cordova Android platform + geolocation plugin versions
+│   ├── res/icon.png                App icon (the PWA icon)
+│   ├── DublinSpots-1.0.1.apk       The built Android app, ready to install
+│   └── www/
+│       ├── index.html              Start page: asks for location permission (geolocation plugin), then opens the site
+│       └── offline.html            "Can't reach Dublin Spots" page shown when there's no connection
 ├── nginx/
 │   ├── app.conf                    Shared proxy rules: serves /static/, forwards the rest to Gunicorn, gzip, security headers
 │   ├── default.conf                Local server (HTTP on :8080), includes app.conf
