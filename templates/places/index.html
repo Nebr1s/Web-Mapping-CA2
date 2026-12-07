@@ -54,7 +54,7 @@
         #rightCol { top: 12px; right: 12px; z-index: 1003; display: flex; flex-direction: column; align-items: flex-end; gap: 8px; }
         #account summary { list-style: none; cursor: pointer; }
         #account summary::-webkit-details-marker { display: none; }
-        #account .card { position: absolute; right: 0; top: 52px; width: 220px; border: 1px solid var(--slate-2); border-radius: 16px; box-shadow: var(--shadow); }
+        #account .card { z-index: 1; position: absolute; right: 0; top: 52px; width: 220px; border: 1px solid var(--slate-2); border-radius: 16px; box-shadow: var(--shadow); }
         #offlineBadge { background: var(--pink); color: #fff; }
 
         /* Tool rail, left: pink, icon + label buttons; pressed = magenta, switched on (Near me tracking, Density shown) = slate */
@@ -107,8 +107,11 @@
         .leaflet-control-attribution { background: rgba(42, 56, 67, .85) !important; color: var(--muted); }
         .leaflet-control-attribution a { color: var(--text); }
         .leaflet-control-scale-line { background: rgba(42, 56, 67, .8); color: var(--text); border-color: var(--muted); }
-        .leaflet-bottom.leaflet-right .card { border: 1px solid var(--slate-2); border-radius: 14px; box-shadow: var(--shadow); }
-        .leaflet-top.leaflet-right { top: 64px; } /* zoom buttons below the account button */
+        /* Zoom buttons sit in #rightCol (moved there by app.js), 44px wide like the round buttons */
+        #rightCol .leaflet-control { z-index: auto; margin: 0; float: none; }
+        #rightCol .leaflet-control-zoom a { width: 44px; height: 40px; line-height: 40px; font-size: 20px; }
+        /* Legends (dot colours, density): pink like the buttons */
+        .leaflet-bottom.leaflet-right .card { background: var(--ui); color: #fff; border: 0; border-radius: 14px; box-shadow: var(--shadow); }
 
         /* Phones: pinch to zoom instead of the +/- buttons; lists leave room above to see the map */
         @media (max-width: 767px) {

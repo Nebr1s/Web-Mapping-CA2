@@ -6,7 +6,9 @@
 
 // preferCanvas: draw markers on one <canvas> instead of an SVG element each, so hundreds of places stay smooth
 const map = L.map('map', {preferCanvas: true, zoomControl: false}).setView([53.345, -6.262], 13); // centre on Dublin, zoom 13
-L.control.zoom({position: 'topright'}).addTo(map); // top right, below the account button (hidden on phones: pinch)
+// Zoom buttons go in the top-right column under account/install, so they move down when the install button appears
+// (hidden on phones: pinch)
+document.getElementById('rightCol').append(L.control.zoom().addTo(map).getContainer());
 // The colour scheme (also in index.html's CSS): slate map/surfaces, lighter slate, magenta and pink accents, light text
 const SLATE = '#2a3843', SLATE_2 = '#4f6172', MAGENTA = '#f2088a', PINK = '#ff096c', LIGHT = '#e8eef3';
 
@@ -138,7 +140,7 @@ dotLegend.onAdd = () => {
     const div = L.DomUtil.create('div', 'card shadow-sm px-2 py-1 small');
     // only our own constants go into this HTML, so innerHTML is safe here
     div.innerHTML = Object.entries(CATEGORY_NAMES).map(([key, name]) =>
-        `<div><span style="display:inline-block;width:10px;height:10px;border-radius:50%;background:${COLOURS[key]}"></span> ${name}</div>`
+        `<div><span style="display:inline-block;width:12px;height:12px;border-radius:50%;background:${COLOURS[key]};border:2px solid ${SLATE}"></span> ${name}</div>`
     ).join('');
     return div;
 };
@@ -364,7 +366,7 @@ function densityLegend(breaks) {
         const rows = [[SLATE_2, '0'], ...shadesFor(breaks).map((c, i) => [c, labels[i]])];
         // only numbers go into this HTML, so innerHTML is safe here
         div.innerHTML = '<strong>Places / km²</strong>' + rows.map(([c, label]) =>
-            `<div><span style="display:inline-block;width:12px;height:12px;background:${c};border:1px solid #999"></span> ${label}</div>`
+            `<div><span style="display:inline-block;width:12px;height:12px;background:${c};border:2px solid ${SLATE};border-radius:3px"></span> ${label}</div>`
         ).join('');
         return div;
     };
