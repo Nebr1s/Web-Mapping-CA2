@@ -313,7 +313,7 @@ CA2/
 │       ├── 0006_place_added_by.py  Place.added_by: the user who added a place
 │       └── 0007_place_opening_hours.py  Place.opening_hours from OSM; clears the Overpass cache so Dublin is re-imported
 ├── templates/
-│   ├── places/index.html           The single page: navbar, map, "Near me" panel, neighbourhood badge, toast
+│   ├── places/index.html           The single page: map, search bar, tool rail, bottom sheets, and the colour scheme (CSS)
 │   ├── registration/login.html     Login form for Django's built-in auth views
 │   ├── registration/signup.html    Create-account form (UserCreationForm)
 │   └── sw.js                       Service worker (offline caching), served at /sw.js so it controls the whole site
@@ -342,6 +342,33 @@ CA2/
 ├── .dockerignore                   Keeps .env, .git and caches out of the image
 └── .gitignore                      Keeps .env, caches, collected static files and .docx files out of git
 ```
+
+### Where to find things
+
+`static/app.js` is split into sections marked `// ---------- name ----------`, in the order below. Search the file for a
+function name to jump to it. Every feature is a pair: browser code in `app.js` calls a REST endpoint, and the endpoint is
+an `@action` on a viewset in `places/views.py`. The query parameters are checked by a serializer in
+`places/serializers.py`.
+
+| What | Browser (`static/app.js` unless noted) | Server |
+|---|---|---|
+| **Colour scheme** | CSS variables at the top of the `<style>` in `templates/places/index.html` (`--slate`, `--pink`, `--magenta`, `--slate-2`, and the roles `--ui`, `--ui-press`, `--ui-on`); the same colours as JS constants (`SLATE`, `PINK`, …) near the top of `app.js`; dot colours in `COLOURS`; density shades in `SHADES` | — |
+| **Map tile recolouring** | SVG `<filter id="slate">` in `index.html` (the colour matrix), applied to `.leaflet-tile-pane` | — |
+| **Page layout** (search bar, rail, buttons, bottom sheets) | HTML and CSS in `templates/places/index.html` | `index` view in `places/views.py` serves it |
+| **API routes** (`/api/...`) | — | `places/urls.py` (DRF router: `places` → `PlaceViewSet`, `neighbourhoods` → `NeighbourhoodViewSet`) |
+| **Places on the map** | `loadView()` → `GET /api/places/?in_bbox=`; markers built in `placesLayer()`; popup text in `popupHtml()` | `PlaceViewSet` (`InBBoxFilter`), `PlaceSerializer` |
+| **Near me (GPS)** | `nearBtn` click handler starts `navigator.geolocation.watchPosition`; `onPosition()` moves the marker; `showNearest()` → `GET /api/places/nearest/`; `stopTracking()` | `PlaceViewSet.nearest` (`ST_DWithin` + distance order), `NearestQuerySerializer` |
+| **Geofence** (which neighbourhood) | `checkGeofence()` → `GET /api/neighbourhoods/at/`; `notify()` shows the toast and system notification | `NeighbourhoodViewSet.at` (`ST_Contains`) |
+| **Directions + venues along the route** | `directionsTo()` / `startFrom()` from the popup buttons; `showRoute()` → `GET /api/places/route/` and draws the line, corridor and list; `closeRoute()` | `PlaceViewSet.route` (route corridor, `ST_DWithin` + `ST_LineLocatePoint`); walking route from OSRM in `places/routing.py` (`walking_route()`) |
+| **Search** | `search()` → `GET /api/places/search/`; `goToPlace()` flies to the result | `PlaceViewSet.search`, `SearchQuerySerializer` |
+| **Density map** | `showDensity()` → `GET /api/neighbourhoods/stats/`; classes in `quartileBreaks()`; legend in `densityLegend()` | `NeighbourhoodViewSet.stats` (count + `ST_Area` per neighbourhood), `NeighbourhoodStatsSerializer` |
+| **Saving places** (add / edit / delete) | `onAddClick()` → `placeForm()` → `sendPlace()` (`POST`/`PATCH` with the CSRF token); `deletePlace()` (`DELETE`) | `PlaceViewSet` (DRF `ModelViewSet`): `perform_create()` stores the owner, `IsOwnerOrReadOnly` guards edits, `PlaceSerializer.validate_location()` checks the point is in Dublin; stored by the `Place` model in `places/models.py` |
+| **Opening hours** | shown by `popupHtml()` | `places/opening_hours.py` (`today_hours()`), used by `PlaceSerializer.get_hours_today()` |
+| **Importing venues from OpenStreetMap** | — | `places/overpass.py` (`fetch_places()` on demand, `import_places()` for start-up); `manage.py load_venues` and `load_neighbourhoods` in `places/management/commands/` |
+| **Login / sign-up** | `templates/registration/login.html`, `signup.html` | Django's auth views (`config/urls.py`); `signup` view in `places/views.py` |
+| **Offline + install (PWA)** | service worker registration, offline badge and install button in the `PWA` section of `app.js`; caching rules in `templates/sw.js`; app name and icons in `static/manifest.json` | `/sw.js` route in `places/urls.py` |
+| **Android app** | `mobile/config.xml` (site URL, permissions); `mobile/www/index.html` (location permission, then opens the site) | — |
+| **Tests** | — | `places/tests.py` |
 
 ## Security
 
