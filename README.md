@@ -32,7 +32,28 @@ It runs online on a Microsoft Azure server. It also installs as an app (a "Progr
 6. **Density:** tap **Density** to colour the neighbourhoods by places per km². Tap one for its numbers.
 7. **Add a place:** log in, tap **Add**, tap the map, fill in the form and **Save**. Only you can **Edit** or
    **Delete** your own places. Places outside County Dublin are refused.
-8. **Popups:** each place shows its type, today's opening hours (e.g. "10am–8pm") and how far away it is.
+8. **Popups:** each place shows its type and how far away it is, and today's opening hours when OpenStreetMap has
+   them (about a third of venues). For example, search "The Perch" or "Coffee Angel": the popup shows a line like
+   "🕒 Today: 8am–6pm". Places with no hours listed just leave that line out.
+9. **Admin site:** open https://dublinspots-ca2.swedencentral.cloudapp.azure.com/admin/ (or
+   http://localhost:8080/admin/ locally) and log in with the admin account from `.env` (accounts made with sign-up
+   can't get in). Open **Places** to search, filter by category, and edit any place; the location is a map where you click to
+   move the point. Saved changes show on the main map straight away. **Neighbourhoods** shows each area's outline,
+   and **Users** lists the accounts people created.
+10. **The app's own API (Django REST Framework):** the map gets all its data from these addresses, and you can open
+    them in a browser to show the raw data:
+    - Places within 500 m of Trinity College, closest first:
+      https://dublinspots-ca2.swedencentral.cloudapp.azure.com/api/places/nearest/?lat=53.3438&lng=-6.2546&radius=500&limit=5
+    - Search by name: https://dublinspots-ca2.swedencentral.cloudapp.azure.com/api/places/search/?q=perch&lat=53.3438&lng=-6.2546
+    - Which neighbourhood a point is in: https://dublinspots-ca2.swedencentral.cloudapp.azure.com/api/neighbourhoods/at/?lat=53.3438&lng=-6.2546
+    - All the addresses: https://dublinspots-ca2.swedencentral.cloudapp.azure.com/api/
+11. **Outside services the app uses:** all are free OpenStreetMap services, and none needs a key.
+    - **Overpass** (`overpass-api.de`) supplies the venues: every café, pub, restaurant and supermarket in Dublin. Code:
+      `places/overpass.py`.
+    - **OpenStreetMap routing** (`routing.openstreetmap.de`) supplies the walking routes for Directions. Code:
+      `places/routing.py`.
+    - **OpenStreetMap map images** (`tile.openstreetmap.org`) are the map itself. Code: `L.tileLayer(...)` near the
+      top of `static/app.js`.
 
 ## Features
 
@@ -44,7 +65,7 @@ It runs online on a Microsoft Azure server. It also installs as an app (a "Progr
 - **Density map:** neighbourhoods coloured by how many places they have per km².
 - **Real data:** about 4,700 Dublin venues are downloaded from OpenStreetMap when the server starts. Today's opening
   hours come from the same data.
-- **Accounts:** sign up, log in, and add, edit or delete your own places. The admin site is at `/admin/`.
+- **Accounts:** sign up, log in, and add, edit or delete your own places. The admin site is at https://dublinspots-ca2.swedencentral.cloudapp.azure.com/admin/.
 - **Works offline and installs as an app**, on the web and on Android.
 - **Colour scheme:** slate map `#2a3843`; pink buttons `#ff096c`, which turn magenta `#f2088a` while pressed and
   lighter slate `#4f6172` while switched on.
@@ -73,22 +94,29 @@ for data, and a function in `places/views.py` answers it.
 
 | What | Browser side | Server side |
 |---|---|---|
+| **Database: PostgreSQL with PostGIS** | — | The `db` service in `docker-compose.yml` (the `postgis/postgis` image); connected in `DATABASES` in `config/settings.py` (the PostGIS engine); tables in `places/models.py` (points for places, shapes for neighbourhoods) |
+| **Middle tier: Django with Django REST Framework** | — | Django settings in `config/settings.py`. Django REST Framework is switched on there (`rest_framework` in `INSTALLED_APPS`, defaults in `REST_FRAMEWORK`). It's used in `places/views.py` (the `PlaceViewSet` and `NeighbourhoodViewSet` classes answer the app), `places/serializers.py` (turns places into map data, checks what's sent in) and `places/urls.py` (makes the `/api/...` addresses) |
+| **Companion Django admin website** | Log in at https://dublinspots-ca2.swedencentral.cloudapp.azure.com/admin/ | `places/admin.py`: places and neighbourhoods, shown on a map for editing |
+| **Front end: installable web app (PWA)** | `static/manifest.json` (name, icon, colours), `templates/sw.js` (offline storage), PWA section of `app.js` (install button, offline badge) | — |
+| **Front end: Android app in Cordova** | `mobile/config.xml` (settings); `mobile/www/index.html` (asks for location, then opens the website); `mobile/DublinSpots-1.0.1.apk` (the built app) | — |
+| **Mapping: Leaflet with OpenStreetMap** | Leaflet is loaded at the top and bottom of `templates/places/index.html`; the map is created at the top of `app.js` (`L.map(...)`, and the OpenStreetMap map images with `L.tileLayer(...)`) | — |
+| **Layout: Bootstrap** | Loaded at the top of `templates/places/index.html`; its classes (`btn`, `card`, `list-group`, `form-control`) are used in the page and in `app.js` | — |
+| **Client-side framework (Angular, React, …)** | **None.** The browser code is plain JavaScript (`static/app.js`), with no build step. Leaflet draws the map and Bootstrap does the styling | — |
 | **Colour scheme** | Top of the `<style>` in `templates/places/index.html` (`--pink`, `--magenta`, `--slate`, `--slate-2`; the button roles are `--ui`, `--ui-press`, `--ui-on`). The same colours appear at the top of `app.js`; dot colours are in `COLOURS`, density colours in `SHADES` | — |
 | **Dark map** | The `<filter id="slate">` in `index.html` recolours the map images | — |
 | **Page layout** (search bar, side buttons, pop-up panels) | `templates/places/index.html` | `index` in `places/views.py` |
 | **List of server addresses** (`/api/...`) | — | `places/urls.py` |
 | **Places on the map** | `loadView()`; dots made in `placesLayer()`; popup text in `popupHtml()` | `PlaceViewSet` in `places/views.py` |
 | **Near me** | The `nearBtn` click handler starts following your location; `onPosition()` moves your dot; `showNearest()` asks the server; `stopTracking()` | `PlaceViewSet.nearest` |
-| **Neighbourhood alert** | `checkGeofence()`; `notify()` shows the message | `NeighbourhoodViewSet.at` |
-| **Directions** | `directionsTo()` and `startFrom()` (popup buttons); `showRoute()` asks the server and draws the route and list; `closeRoute()` | `PlaceViewSet.route`; the route itself is fetched in `places/routing.py` |
+| **Neighbourhood alert** | While "Near me" is on, `onPosition()` calls `checkGeofence()` each time you move more than `GEOFENCE_M` (30 m). `checkGeofence()` sends your position to `/api/neighbourhoods/at/`, outlines the neighbourhood you're in and shows its name in the badge; if it changed since last time, `notify()` shows a message in the app and a phone notification (through the service worker) | `NeighbourhoodViewSet.at` in `places/views.py` finds the neighbourhood shape that contains your point (`ST_Contains`, using the spatial index), or answers 404 outside County Dublin. The shapes are County Dublin's electoral divisions, downloaded from OpenStreetMap by `load_neighbourhoods` in `places/management/commands/`. Tested by `GeofenceTests` and `LoadNeighbourhoodsTests` in `places/tests.py` |
+| **Directions** | `directionsTo()` (popup's Directions button) starts from your GPS position (`myLocation()`), or from a place picked with `startFrom()` ("Start here"). `showRoute()` sends both points and the slider distance to `/api/places/route/`, then draws the route line, the dashed search area around it and the list of venues on the way; moving the slider (`bufferRange`) calls it again. `closeRoute()` clears it all | `PlaceViewSet.route` in `places/views.py`: `walking_route()` in `places/routing.py` gets the walking route from OSRM (Open Source Routing Machine: open-source software that finds the shortest path along OpenStreetMap's streets and footpaths) on `routing.openstreetmap.de` (free, no key) and remembers it for an hour. PostGIS then finds the places within the slider distance of the route (`ST_DWithin`), how far off it each one is (`ST_Distance`) and how far along it (`ST_LineLocatePoint`), sorted in the order you pass them. The dashed search area is the route buffered in metres (EPSG:2157). Tested by `RouteTests` in `places/tests.py` |
 | **Search** | `search()`; `goToPlace()` moves the map to the result | `PlaceViewSet.search` |
-| **Density map** | `showDensity()`; colour groups in `quartileBreaks()`; key in `densityLegend()` | `NeighbourhoodViewSet.stats` |
+| **Density map** | The `densityBtn` click handler turns it on and off; `showDensity()` fetches `/api/neighbourhoods/stats/` and draws each neighbourhood with `L.geoJSON`; `quartileBreaks()` splits the densities into colour groups (quartiles, 0 gets its own grey); `shade()` picks each area's colour from `SHADES`; `densityPopup()` is the tap text; `densityLegend()` is the key | `NeighbourhoodViewSet.stats` in `places/views.py` does it all in one PostGIS query: counts the places inside each neighbourhood (`ST_CoveredBy`), works out its area in m² (`ST_Area` after converting to Irish Transverse Mercator, EPSG:2157) and simplifies the outline to ~10 m. `NeighbourhoodStatsSerializer` in `places/serializers.py` turns the area into km² and divides to get places per km². The neighbourhood shapes are County Dublin's electoral divisions, downloaded from OpenStreetMap by `load_neighbourhoods` in `places/management/commands/`. Tested by `DensityStatsTests` in `places/tests.py` |
 | **Saving places** (add, edit, delete) | `onAddClick()` → `placeForm()` → `sendPlace()`; `deletePlace()` | `PlaceViewSet`: `perform_create()` records who added it, `IsOwnerOrReadOnly` stops others editing it, `validate_location()` in `places/serializers.py` checks it's in Dublin. The table is the `Place` model in `places/models.py` |
 | **Opening hours** | shown by `popupHtml()` | `today_hours()` in `places/opening_hours.py` |
-| **Downloading venues from OpenStreetMap** | — | `places/overpass.py`; start-up commands in `places/management/commands/` |
+| **Where the places come from** (OpenStreetMap's Overpass service: free, no key needed) | — | `places/overpass.py`: the service addresses are in `URLS` (`overpass-api.de`, with `overpass.private.coffee` as a backup); `places_query()` writes the request ("every café, pub, restaurant and supermarket within this distance"); `TAG_CATEGORIES` decides which OpenStreetMap types count as which category; `post()` sends it and tries the backup if the first server fails; `fetch_places()` saves the results in the database. `load_venues` in `places/management/commands/` downloads all of County Dublin when the server starts |
+| **Where the walking routes come from** (OpenStreetMap's routing service: free, no key needed) | — | `places/routing.py`: the address is in `URL` (`routing.openstreetmap.de`); `walking_route()` asks for the route and remembers it for an hour |
 | **Login and sign-up** | `templates/registration/` | `signup` in `places/views.py` |
-| **Offline and install** | PWA section of `app.js`; offline storage rules in `templates/sw.js`; app name and icon in `static/manifest.json` | — |
-| **Android app** | `mobile/config.xml` (settings); `mobile/www/index.html` (asks for location, then opens the website) | — |
 | **Tests** | — | `places/tests.py` |
 
 ## Project structure
