@@ -4,3 +4,5 @@ __pycache__/
 staticfiles/
 docs/*.docx
 *.docx
+img/*.png
+img/*.jpg
